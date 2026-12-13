@@ -1460,6 +1460,49 @@ dPMQD5JX6g5HKnHFg2mZtoXQrWmJSn7p8GJK8yNTopEErA==
     assert_equal "1.2.3.4.5", OpenSSL::ASN1.decode(OpenSSL::ASN1::ObjectId.new("1.2.3.4.5").to_der).value
   end
 
+  def test_string_and_integer_conversion
+    str = ->(s) { o = Object.new; o.define_singleton_method(:to_str) { s }; o }
+    assert_equal "\x04\x02ab".b, OpenSSL::ASN1::OctetString.new(str.('ab')).to_der
+    assert_equal "\x0C\x02ab".b, OpenSSL::ASN1::UTF8String.new(str.('ab')).to_der
+    assert_equal "\x03\x03\x00ab".b, OpenSSL::ASN1::BitString.new(str.('ab')).to_der
+    assert_equal "CN", OpenSSL::ASN1::ObjectId.new(str.('2.5.4.3')).sn
+
+    der = "\x02\x01\x05".b
+    assert_equal 5, OpenSSL::ASN1.decode(str.(der)).value.to_i
+    assert_equal 1, OpenSSL::ASN1.decode_all(str.(der)).size
+    assert_equal "\x30\x03".b + der, OpenSSL::ASN1::Sequence.new([str.(der)]).to_der
+
+    unused_bits = Object.new
+    def unused_bits.to_int; 1 end
+    bit_string = OpenSSL::ASN1::BitString.new('ab')
+    bit_string.unused_bits = unused_bits
+    assert_equal "\x03\x03\x01ab".b, bit_string.to_der
+
+    utc_time = "\x17\x0D700101000000Z".b # Integer seconds since epoch as MRI
+    assert_equal utc_time, OpenSSL::ASN1::UTCTime.new(0).to_der
+    assert_equal utc_time, OpenSSL::ASN1::UTCTime.new('0').to_der
+
+    assert_raise(TypeError) { OpenSSL::ASN1::OctetString.new(1).to_der }
+    assert_raise(TypeError) { OpenSSL::ASN1.decode(1) }
+    assert_raise(TypeError) { OpenSSL::ASN1::Sequence.new([1]).to_der }
+  end
+
+  def test_time_out_of_range
+    utc = OpenSSL::ASN1::UTCTime
+    assert_equal "\x17\x0D500101000000Z".b, utc.new(Time.utc(1950, 1, 1)).to_der
+    assert_equal "\x17\x0D491231235959Z".b, utc.new(Time.utc(2049, 12, 31, 23, 59, 59)).to_der
+    assert_raise(OpenSSL::ASN1::ASN1Error) { utc.new(Time.utc(1949, 12, 31, 23, 59, 59)).to_der }
+    assert_raise(OpenSSL::ASN1::ASN1Error) { utc.new(Time.utc(2050, 1, 1)).to_der }
+    assert_raise(OpenSSL::ASN1::ASN1Error) { utc.new(Time.utc(2050, 1, 1).to_i).to_der }
+
+    gen = OpenSSL::ASN1::GeneralizedTime
+    assert_equal "\x18\x0F19000101000000Z".b, gen.new(Time.utc(1900, 1, 1)).to_der
+    assert_equal "\x18\x0F99991231235959Z".b, gen.new(Time.utc(9999, 12, 31, 23, 59, 59)).to_der
+    assert_raise(OpenSSL::ASN1::ASN1Error) { gen.new(Time.utc(1899, 12, 31, 23, 59, 59)).to_der }
+    assert_raise(OpenSSL::ASN1::ASN1Error) { gen.new(Time.utc(10000, 1, 1)).to_der }
+    assert_raise(OpenSSL::ASN1::ASN1Error) { gen.new(2**47).to_der }
+  end
+
   private
 
   def B(ary)

@@ -148,34 +148,31 @@ public abstract class PKey extends RubyObject {
         private static IRubyObject readImpl(final ThreadContext context, IRubyObject... args) {
             final Ruby runtime = context.runtime;
 
-            final IRubyObject data; final char[] pass;
-            switch (args.length) {
-            case 1:
-                data = args[0];
-                pass = null;
-                break;
-            default:
-                data = args[0];
-                pass = args[1].isNil() ? null : args[1].toString().toCharArray();
-            }
+            final IRubyObject data = args[0];
+            final char[] pass = args.length > 1 ? password(context, args[1], Block.NULL_BLOCK) : null;
 
-            final RubyString str = readInitArg(context, data);
+            final RubyString str;
             KeyPair keyPair;
-            // d2i_PrivateKey_bio (PEM formats: RSA PRIVATE KEY, DSA PRIVATE KEY, PRIVATE KEY, ENCRYPTED PRIVATE KEY)
             try {
-                keyPair = readPrivateKey(str, pass);
-            } catch (IOException e) {
-                LOG.debugStack(runtime, "readPrivateKey", e); /* ignore */
-                keyPair = null;
-            }
-            // DER-encoded PKCS#8 PrivateKeyInfo or EncryptedPrivateKeyInfo
-            if (keyPair == null) {
+                str = readInitArg(context, data);
+                // d2i_PrivateKey_bio (PEM formats: RSA PRIVATE KEY, DSA PRIVATE KEY, PRIVATE KEY, ENCRYPTED PRIVATE KEY)
                 try {
-                    final byte[] derInput = str.getBytes();
-                    keyPair = PEMInputOutput.readPrivateKeyFromDER(derInput, pass);
+                    keyPair = readPrivateKey(str, pass);
                 } catch (IOException e) {
-                    LOG.debugStack(runtime, "readPrivateKeyFromDER", e); /* ignore */
+                    LOG.debugStack(runtime, "readPrivateKey", e); /* ignore */
+                    keyPair = null;
                 }
+                // DER-encoded PKCS#8 PrivateKeyInfo or EncryptedPrivateKeyInfo
+                if (keyPair == null) {
+                    try {
+                        final byte[] derInput = str.getBytes();
+                        keyPair = PEMInputOutput.readPrivateKeyFromDER(derInput, pass);
+                    } catch (IOException e) {
+                        LOG.debugStack(runtime, "readPrivateKeyFromDER", e); /* ignore */
+                    }
+                }
+            } finally {
+                StringHelper.clearChars(pass);
             }
             // d2i_PrivateKey_bio - PKCS#1 RSA, DSA and SEC1 EC keys (as written by #to_der)
             if (keyPair == null) {
@@ -852,7 +849,7 @@ public abstract class PKey extends RubyObject {
             if (bytes.getRealSize() > PEM_BUFSIZE) {
                 throw newError(context.runtime, _OpenSSLError(context.runtime), "password must not be longer than " + PEM_BUFSIZE + " bytes");
             }
-            return StringHelper.toPasswordChars(bytes);
+            return StringHelper.toRawPasswordChars(bytes);
         }
         if (block != null && block.isGiven()) {
             return password(context, block.call(context, context.runtime.newBoolean(rwflag)), null, rwflag);
@@ -875,7 +872,13 @@ public abstract class PKey extends RubyObject {
     protected static char[] passwordPrompt(final ThreadContext context, final String prompt) {
         Console console = System.console();
         if (console != null) {
-            return console.readPassword(prompt);
+            final char[] input = console.readPassword(prompt);
+            if (input == null) return null;
+            try {
+                return StringHelper.toRawPasswordChars(input);
+            } finally {
+                StringHelper.clearChars(input);
+            }
         }
 
         // fall back on simple IO, but may be broken (jruby/jruby#5588)
@@ -884,7 +887,7 @@ public abstract class PKey extends RubyObject {
         Kernel.callMethod("print", context.runtime.newString(prompt));
         final RubyString gets = Kernel.callMethod(context, "gets").convertToString();
         gets.chomp_bang(context);
-        return gets.decodeString().toCharArray();
+        return StringHelper.toRawPasswordChars(gets.getByteList());
     }
 
     protected static boolean ttySTDIN(final ThreadContext context) {

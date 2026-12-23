@@ -720,6 +720,42 @@ class TestEC < TestCase
     end
   end
 
+  def test_ECPrivateKey_encrypted_pkcs8_utf8_and_binary_passphrase
+    p256 = Fixtures.pkey("p256")
+
+    # MRI/OpenSSL-encrypted PKCS#8 (PBES2) with ASCII-8BIT binary passphrase
+    bin_pem = <<~EOF
+    -----BEGIN ENCRYPTED PRIVATE KEY-----
+    MIH0MF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBCqiTZbh4QLFdyj5wKw
+    ll7SAgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBAgQQMRYL7g1293evkyYU
+    X1YkdgSBkMUvmyFHAGETZWx7RraEUc2kwiasvcdVBDyRomBLFmpC40pfLoYfKow8
+    WghLgGsx7jFFwkFMd+jcIhhMeSrV9ou7aZpUCNk+Kq42WUFj1XcUHRPl3m5XTUBi
+    dxNakx2/WEEQH+smOqmi4QGs4uXUi9KZRzsN9TpTkQBX9Ee6WV9GCcAZE1iAH5cI
+    xQmxCVDWdA==
+    -----END ENCRYPTED PRIVATE KEY-----
+    EOF
+    bin_pass = "\xFF\xFE\x80\x00binary-pass-1234".b
+    assert_same_ec p256, OpenSSL::PKey.read(bin_pem, bin_pass)
+    assert_same_ec p256, OpenSSL::PKey::EC.new(bin_pem, bin_pass)
+    assert_pkey_error { OpenSSL::PKey.read(bin_pem, "wrong-but-long-enough-x") }
+
+    # MRI/OpenSSL-encrypted PKCS#8 (PBES2) with UTF-8 passphrase
+    utf8_pem = <<~EOF
+    -----BEGIN ENCRYPTED PRIVATE KEY-----
+    MIH0MF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBAfDNa0FlIjfRHTVV0y
+    DUp0AgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBAgQQgW1AAp7p5r8vGSe1
+    ktxS2ASBkNgMhPZKDURoQBBgp89zpr1duvtFI9iVXMmlNQalziWsVHqH8v98z+Je
+    pbp9IdSo0q6HRmNfF4sxwogB0qIaeQX9Q7qgWWovxxA9QCYKg/lfL+L3JoR5qljl
+    g6ABwvJlDgIpPfBa8RKJoBAfcOyMN0l84WivPJ2AmZE2L0FOgelttNZmm9p4uY/D
+    KWvFJT/TMQ==
+    -----END ENCRYPTED PRIVATE KEY-----
+    EOF
+    utf8_pass = "h\u00E9llo-\u65E5\u672C\u8A9E-pass-1234"
+    assert_same_ec p256, OpenSSL::PKey.read(utf8_pem, utf8_pass)
+    assert_same_ec p256, OpenSSL::PKey::EC.new(utf8_pem, utf8_pass)
+    assert_same_ec p256, OpenSSL::PKey.read(utf8_pem, utf8_pass.b)
+  end
+
   def test_new_from_der
     omit_on_fips 'raw EC point construction is not supported under BC-FIPS approved-only mode'
 

@@ -23,11 +23,14 @@
  */
 package org.jruby.ext.openssl.impl;
 
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 
 import org.jruby.ext.openssl.SecurityHelper;
-import java.util.Arrays;
 
 /**
  * Helper for specific legacy behavior: OpenSSL's EVP_BytesToKey password-to-key
@@ -66,6 +69,15 @@ public abstract class OpenSSLKDF {
     }
 
     private static byte[] charsToBytes(final char[] password) {
+        for (int i = 0; i < password.length; i++) {
+            if (password[i] > 0xFF) { // unicode char[] from non-raw caller
+                final ByteBuffer buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(password));
+                final byte[] utf8 = new byte[buf.remaining()];
+                buf.get(utf8);
+                if (buf.hasArray()) Arrays.fill(buf.array(), (byte) 0);
+                return utf8;
+            }
+        }
         final byte[] bytes = new byte[password.length];
         for (int i = 0; i < password.length; i++) {
             bytes[i] = (byte) password[i];

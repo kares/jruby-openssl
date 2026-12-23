@@ -29,18 +29,25 @@
 package org.jruby.ext.openssl.x509store;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.Writer;
 import java.io.BufferedWriter;
 import java.io.BufferedReader;
 import java.io.Reader;
 import java.io.ByteArrayInputStream;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
 
+import java.security.AlgorithmParameters;
 import java.security.GeneralSecurityException;
 import java.security.InvalidKeyException;
 import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.NoSuchAlgorithmException;
+import java.security.Provider;
 import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.cert.CRLException;
@@ -61,6 +68,7 @@ import java.security.spec.KeySpec;
 import java.security.spec.RSAPublicKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
@@ -71,12 +79,22 @@ import java.util.regex.Pattern;
 
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
+import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.DHParameterSpec;
 import javax.crypto.spec.IvParameterSpec;
+import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.bouncycastle.asn1.ASN1Null;
+import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.ASN1TaggedObject;
+import org.bouncycastle.asn1.misc.MiscObjectIdentifiers;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
 import org.bouncycastle.asn1.pkcs.EncryptedPrivateKeyInfo;
+import org.bouncycastle.asn1.pkcs.EncryptionScheme;
+import org.bouncycastle.asn1.pkcs.KeyDerivationFunc;
+import org.bouncycastle.asn1.pkcs.PBES2Parameters;
+import org.bouncycastle.asn1.pkcs.PBKDF2Params;
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1InputStream;
 import org.bouncycastle.asn1.ASN1OutputStream;
@@ -98,7 +116,16 @@ import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
 import org.bouncycastle.asn1.x509.DSAParameter;
 import org.bouncycastle.asn1.x9.X9ObjectIdentifiers;
 import org.bouncycastle.cms.CMSException;
+import org.bouncycastle.crypto.util.PBKDF2Config;
+import org.bouncycastle.jcajce.io.CipherInputStream;
+import org.bouncycastle.jcajce.io.CipherOutputStream;
+import org.bouncycastle.jcajce.spec.PBKDF2KeySpec;
+import org.bouncycastle.operator.DefaultSecretKeySizeProvider;
+import org.bouncycastle.operator.GenericKey;
+import org.bouncycastle.operator.InputDecryptor;
 import org.bouncycastle.operator.InputDecryptorProvider;
+import org.bouncycastle.operator.OperatorCreationException;
+import org.bouncycastle.operator.OutputEncryptor;
 import org.bouncycastle.pkcs.PKCS8EncryptedPrivateKeyInfo;
 import org.bouncycastle.pkcs.PKCSException;
 import org.bouncycastle.pkcs.jcajce.JcePKCSPBEInputDecryptorProviderBuilder;
@@ -382,16 +409,202 @@ public class PEMInputOutput {
         return null;
     }
 
+    private static final int PKCS8_PBKDF2_SALT_LEN = 16; // >= 128 bits for BC-FIPS
+    private static final int MAX_PBKDF2_ITERATIONS = 10_000_000;
+
+    // raw 8-bit passphrase bytes; matches OpenSSL PKCS5_PBKDF2_HMAC
+    public static OutputEncryptor createPKCS8Encryptor(final ASN1ObjectIdentifier cipherOid,
+        final int iterationCount, final char[] passwd) throws OperatorCreationException {
+        final Provider provider = SecurityHelper.getSecurityProvider();
+        final SecureRandom random = secureRandom();
+        final int keySize = DefaultSecretKeySizeProvider.INSTANCE.getKeySize(new AlgorithmIdentifier(cipherOid));
+        if (keySize <= 0) {
+            throw new IllegalArgumentException("Unsupported cipher for PKCS8 encryption: " + cipherOid);
+        }
+        final byte[] salt = new byte[PKCS8_PBKDF2_SALT_LEN];
+        random.nextBytes(salt);
+        final AlgorithmIdentifier prf = PBKDF2Config.PRF_SHA256;
+        final PBEKeySpec keySpec = new PBKDF2KeySpec(passwd, salt, iterationCount, keySize, prf);
+        try {
+            final SecretKeyFactory keyFact = SecretKeyFactory.getInstance("PBKDF2WITH8BIT", provider);
+            final SecretKey key = simplifyPbeKey(cipherOid, keyFact.generateSecret(keySpec));
+            final Cipher cipher = Cipher.getInstance(cipherOid.getId(), provider);
+            cipher.init(Cipher.ENCRYPT_MODE, key, random);
+
+            final AlgorithmParameters algP = cipher.getParameters();
+            final EncryptionScheme encScheme = algP != null
+                ? new EncryptionScheme(cipherOid, ASN1Primitive.fromByteArray(algP.getEncoded()))
+                : new EncryptionScheme(cipherOid);
+            final PBES2Parameters algParams = new PBES2Parameters(
+                new KeyDerivationFunc(PKCSObjectIdentifiers.id_PBKDF2, new PBKDF2Params(salt, iterationCount, prf)),
+                encScheme);
+            final AlgorithmIdentifier encryptionAlg = new AlgorithmIdentifier(PKCSObjectIdentifiers.id_PBES2, algParams);
+
+            return new OutputEncryptor() {
+                @Override
+                public AlgorithmIdentifier getAlgorithmIdentifier() {
+                    return encryptionAlg;
+                }
+
+                @Override
+                public OutputStream getOutputStream(final OutputStream out) {
+                    return new CipherOutputStream(out, cipher);
+                }
+
+                @Override
+                public GenericKey getKey() {
+                    return new GenericKey(encryptionAlg, new byte[0]);
+                }
+            };
+        } catch (Exception e) {
+            throw new OperatorCreationException("unable to create OutputEncryptor: " + e.getMessage(), e);
+        } finally {
+            keySpec.clearPassword();
+        }
+    }
+
+    private static SecretKey simplifyPbeKey(final ASN1ObjectIdentifier cipherOid, final SecretKey key) {
+        if (cipherOid.on(NISTObjectIdentifiers.aes)) {
+            final byte[] encoded = key.getEncoded();
+            if (encoded != null) {
+                try {
+                    return new SecretKeySpec(encoded, "AES");
+                } finally {
+                    Arrays.fill(encoded, (byte) 0);
+                }
+            }
+        }
+        return key;
+    }
+
     private static KeyPair readPrivateKeyPair(final char[] passwd, final EncryptedPrivateKeyInfo eIn)
         throws PKCSException, IOException, NoSuchAlgorithmException, InvalidKeySpecException {
 
-        PKCS8EncryptedPrivateKeyInfo encInfo = new PKCS8EncryptedPrivateKeyInfo(eIn);
-        InputDecryptorProvider decryptor = new JcePKCSPBEInputDecryptorProviderBuilder()
-                .setProvider(SecurityHelper.getSecurityProvider())
-                .build(passwd);
-        final PrivateKeyInfo keyInfo = encInfo.decryptPrivateKeyInfo(decryptor);
+        final PKCS8EncryptedPrivateKeyInfo encInfo = new PKCS8EncryptedPrivateKeyInfo(eIn);
+        final AlgorithmIdentifier encAlg = eIn.getEncryptionAlgorithm();
+        final ASN1ObjectIdentifier algOid = encAlg.getAlgorithm();
+
+        final PrivateKeyInfo keyInfo;
+        if (PKCSObjectIdentifiers.id_PBES2.equals(algOid)) {
+            final PBES2Parameters pbes2 = PBES2Parameters.getInstance(encAlg.getParameters());
+            final ASN1ObjectIdentifier kdfOid = pbes2.getKeyDerivationFunc().getAlgorithm();
+            if (PKCSObjectIdentifiers.id_PBKDF2.equals(kdfOid)) {
+                keyInfo = encInfo.decryptPrivateKeyInfo(createPBKDF2RawDecryptorProvider(passwd));
+            } else if (MiscObjectIdentifiers.id_scrypt.equals(kdfOid)) {
+                keyInfo = decryptWithUtf8Password(encInfo, passwd);
+            } else {
+                keyInfo = decryptWithJceBuilder(encInfo, passwd);
+            }
+        } else if (algOid.on(PKCSObjectIdentifiers.pkcs_12PbeIds)) {
+            keyInfo = decryptWithUtf8Password(encInfo, passwd);
+        } else {
+            keyInfo = decryptWithJceBuilder(encInfo, passwd);
+        }
+
         final Type type = getPrivateKeyType(keyInfo.getPrivateKeyAlgorithm());
         return PKey.readPrivateKey(type, keyInfo);
+    }
+
+    private static PrivateKeyInfo decryptWithJceBuilder(final PKCS8EncryptedPrivateKeyInfo encInfo, final char[] passwd)
+        throws PKCSException {
+        final InputDecryptorProvider decryptor = new JcePKCSPBEInputDecryptorProviderBuilder()
+            .setProvider(SecurityHelper.getSecurityProvider())
+            .build(passwd);
+        return encInfo.decryptPrivateKeyInfo(decryptor);
+    }
+
+    private static PrivateKeyInfo decryptWithUtf8Password(final PKCS8EncryptedPrivateKeyInfo encInfo, final char[] rawPasswd)
+        throws PKCSException {
+        if (rawPasswd == null || rawPasswd.length == 0) {
+            return decryptWithJceBuilder(encInfo, rawPasswd);
+        }
+        final byte[] bytes = new byte[rawPasswd.length];
+        char[] utf8Passwd = null;
+        try {
+            for (int i = 0; i < rawPasswd.length; i++) {
+                bytes[i] = (byte) rawPasswd[i];
+            }
+            final CharBuffer charBuf = StandardCharsets.UTF_8.decode(ByteBuffer.wrap(bytes));
+            utf8Passwd = new char[charBuf.remaining()];
+            charBuf.get(utf8Passwd);
+            if (charBuf.hasArray()) Arrays.fill(charBuf.array(), '\0');
+            return decryptWithJceBuilder(encInfo, utf8Passwd);
+        } finally {
+            Arrays.fill(bytes, (byte) 0);
+            if (utf8Passwd != null) Arrays.fill(utf8Passwd, '\0');
+        }
+    }
+
+    // raw 8-bit passphrase bytes; matches OpenSSL PBES2+PBKDF2
+    private static InputDecryptorProvider createPBKDF2RawDecryptorProvider(final char[] passwd) {
+        final Provider provider = SecurityHelper.getSecurityProvider();
+        return new InputDecryptorProvider() {
+            @Override
+            public InputDecryptor get(final AlgorithmIdentifier algorithmIdentifier) throws OperatorCreationException {
+                try {
+                    final PBES2Parameters alg = PBES2Parameters.getInstance(algorithmIdentifier.getParameters());
+                    final PBKDF2Params func = PBKDF2Params.getInstance(alg.getKeyDerivationFunc().getParameters());
+                    final AlgorithmIdentifier encScheme = AlgorithmIdentifier.getInstance(alg.getEncryptionScheme());
+
+                    final int iterations = func.getIterationCount().intValueExact();
+                    if (iterations <= 0 || iterations > MAX_PBKDF2_ITERATIONS) {
+                        throw new OperatorCreationException("PBKDF2 iteration count out of range: " + iterations);
+                    }
+                    final int keySize;
+                    if (func.getKeyLength() != null) {
+                        final int keyLenBytes = func.getKeyLength().intValueExact();
+                        if (keyLenBytes <= 0 || keyLenBytes > 1024) {
+                            throw new OperatorCreationException("PBKDF2 key length out of range: " + keyLenBytes);
+                        }
+                        keySize = keyLenBytes * 8;
+                    } else {
+                        keySize = DefaultSecretKeySizeProvider.INSTANCE.getKeySize(encScheme);
+                    }
+                    if (keySize <= 0) {
+                        throw new OperatorCreationException("unsupported PBES2 cipher: " + encScheme.getAlgorithm());
+                    }
+
+                    final PBEKeySpec keySpec = func.isDefaultPrf()
+                        ? new PBEKeySpec(passwd, func.getSalt(), iterations, keySize)
+                        : new PBKDF2KeySpec(passwd, func.getSalt(), iterations, keySize, func.getPrf());
+                    final SecretKey key;
+                    try {
+                        final SecretKeyFactory keyFact = SecretKeyFactory.getInstance("PBKDF2WITH8BIT", provider);
+                        key = simplifyPbeKey(encScheme.getAlgorithm(), keyFact.generateSecret(keySpec));
+                    } finally {
+                        keySpec.clearPassword();
+                    }
+
+                    final Cipher cipher = Cipher.getInstance(encScheme.getAlgorithm().getId(), provider);
+                    final ASN1Encodable encParams = alg.getEncryptionScheme().getParameters();
+                    if (encParams instanceof ASN1OctetString) {
+                        cipher.init(Cipher.DECRYPT_MODE, key, new IvParameterSpec(ASN1OctetString.getInstance(encParams).getOctets()));
+                    } else if (encParams == null || encParams instanceof ASN1Null) {
+                        cipher.init(Cipher.DECRYPT_MODE, key);
+                    } else {
+                        final AlgorithmParameters params = AlgorithmParameters.getInstance(encScheme.getAlgorithm().getId(), provider);
+                        params.init(encParams.toASN1Primitive().getEncoded());
+                        cipher.init(Cipher.DECRYPT_MODE, key, params);
+                    }
+
+                    return new InputDecryptor() {
+                        @Override
+                        public AlgorithmIdentifier getAlgorithmIdentifier() {
+                            return encScheme;
+                        }
+
+                        @Override
+                        public InputStream getInputStream(final InputStream input) {
+                            return new CipherInputStream(input, cipher);
+                        }
+                    };
+                } catch (OperatorCreationException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new OperatorCreationException("unable to create InputDecryptor: " + e.getMessage(), e);
+                }
+            }
+        };
     }
 
     private static IOException mapReadException(final String message, final Exception ex) {

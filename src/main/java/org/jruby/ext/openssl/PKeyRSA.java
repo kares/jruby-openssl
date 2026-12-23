@@ -71,7 +71,6 @@ import org.bouncycastle.operator.OutputEncryptor;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.pkcs.PKCS8EncryptedPrivateKeyInfo;
 import org.bouncycastle.pkcs.jcajce.JcaPKCS8EncryptedPrivateKeyInfoBuilder;
-import org.bouncycastle.pkcs.jcajce.JcePKCSPBEOutputEncryptorBuilder;
 import org.jruby.Ruby;
 import org.jruby.RubyClass;
 import org.jruby.RubyBoolean;
@@ -571,9 +570,7 @@ public class PKeyRSA extends PKey {
         try {
             if (spec != null) {
                 final ASN1ObjectIdentifier cipherOid = osslNameToCipherOid(spec.getOsslName());
-                final OutputEncryptor encryptor = new JcePKCSPBEOutputEncryptorBuilder(cipherOid)
-                        .setProvider(SecurityHelper.getSecurityProvider())
-                        .setIterationCount(PKCS5_DEFAULT_ITER).build(passwd);
+                final OutputEncryptor encryptor = PEMInputOutput.createPKCS8Encryptor(cipherOid, PKCS5_DEFAULT_ITER, passwd);
                 final PKCS8EncryptedPrivateKeyInfo enc = new JcaPKCS8EncryptedPrivateKeyInfoBuilder(privateKey).build(encryptor);
                 return newString(context.runtime, enc.getEncoded());
             }
@@ -611,9 +608,7 @@ public class PKeyRSA extends PKey {
             final StringWriter writer = new StringWriter();
             if (spec != null) {
                 final ASN1ObjectIdentifier cipherOid = osslNameToCipherOid(spec.getOsslName());
-                final OutputEncryptor encryptor = new JcePKCSPBEOutputEncryptorBuilder(cipherOid)
-                        .setProvider(SecurityHelper.getSecurityProvider())
-                        .setIterationCount(PKCS5_DEFAULT_ITER).build(passwd);
+                final OutputEncryptor encryptor = PEMInputOutput.createPKCS8Encryptor(cipherOid, PKCS5_DEFAULT_ITER, passwd);
                 final PKCS8EncryptedPrivateKeyInfo enc = new JcaPKCS8EncryptedPrivateKeyInfoBuilder(privateKey).build(encryptor);
                 PEMInputOutput.writeEncryptedPKCS8PrivateKey(writer, enc.getEncoded());
             } else {

@@ -572,6 +572,65 @@ class TestRSA < TestCase
     assert_pkey_error { OpenSSL::PKey::RSA.new(exported, "wrong-but-long-enough-x") }
   end
 
+  def test_encrypted_utf8_and_binary_passphrase_interop
+    rsa2048 = Fixtures.pkey("rsa2048")
+    utf8_pass = "h\u00E9llo-\u65E5\u672C\u8A9E-\u{1F510}-pass"
+    bin_pass = "\xFF\xFE\x80\x00binary-pass-1234".b
+    latin1_pass = "h\xE9llo-password-1234".dup.force_encoding("ISO-8859-1")
+    utf8_same_chars = "h\u00E9llo-password-1234"
+
+    # PKCS#8 (PBES2) round-trip with UTF-8, ASCII-8BIT binary, and ISO-8859-1 passphrases
+    [utf8_pass, bin_pass, latin1_pass].each do |pass|
+      pem = rsa2048.private_to_pem("aes-128-cbc", pass)
+      assert_same_rsa rsa2048, OpenSSL::PKey.read(pem, pass)
+      assert_same_rsa rsa2048, OpenSSL::PKey::RSA.new(pem, pass)
+      assert_same_rsa rsa2048, OpenSSL::PKey.read(pem, pass.b)
+
+      der = rsa2048.private_to_der("aes-128-cbc", pass)
+      assert_same_rsa rsa2048, OpenSSL::PKey.read(der, pass)
+    end
+    # OpenSSL hashes raw bytes: ISO-8859-1 0xE9 must not match UTF-8 0xC3 0xA9
+    latin1_pem = rsa2048.private_to_pem("aes-128-cbc", latin1_pass)
+    assert_pkey_error { OpenSSL::PKey.read(latin1_pem, utf8_same_chars) }
+
+    unless fips? # traditional encrypted PEM derives its key with MD5
+      # MRI/OpenSSL-encrypted traditional PEM with UTF-8 passphrase "h\u00E9llo-\u65E5\u672C\u8A9E"
+      rsa1024 = Fixtures.pkey("rsa1024")
+      mri_trad_utf8 = <<~EOF
+      -----BEGIN RSA PRIVATE KEY-----
+      Proc-Type: 4,ENCRYPTED
+      DEK-Info: AES-128-CBC,C0B36978010969532FA8A6841DF95776
+
+      E7C+mw+6UfLMwoalkOvSuN2Hpl573ZQ8Y1q7Jb64N7YyO4IyUxTVyFfuilFbgfcd
+      bx888BfCiykvcixggn0HgaaNixlJiRYCkeQepuJ+KHQhB/Hb7ewDBmLijzrs/oLW
+      vjY7MpLoKSafWayjJvgPtPpn48obwV/bsgi0fpbYtXr0adzI5WuRz/enEwkeHiEk
+      W//3TuvFoteyHBWAhFJmGD+U+UFNLJXxNwWgKugxNaqFOJOflCafWWH0TOlgAlR0
+      8JYnwoznvGGCag1SoxTSKlYCSh0qpTIMvck+MnjpnwpS0y++HFtoOnZqAmeEmFtw
+      ntbaSr+RPxMZE3GwUroCg4jjCjDAXroT7+d2bRA4leADm6do5bgfBQORoE9Rt9mB
+      uThXAviCtVXqacO5QXEtQVlW9z8BS4wPOSgFEmly7Ze4PDMiGMVRn3CXfHxeCVxS
+      jHipDfrPxGxrmSxZt5VybR4yh+mNkXwf6pvD+9Az2T3LTl+XTpOtAD7p5cfTuWsQ
+      B/6QAqSLK0snPIHyMQ8VdLJmzA0gE++EJuVeUCaEx3NCX6OW8dXFDwHB2wO/5Vmj
+      c45ofuoj4J9i+3MJ89Z7yYUXFfunWew/OyuLAZD5qIPbbT7KBTGpvuwC4WEkqA0n
+      /EShK0hYfepiZGRPOSV1Mvr+gOJaRlS0u7HKLZ1JhGjIgKL7//+x5Yd6wLg9Odfa
+      N2TTlsotYA/mbESsXMbZDsy6GZmygJ2uwt4mQgQD3HMP24opntfffEYJr4XFd3xn
+      Q2xXpPY8QslEyk4ei9R4js/A7ErM4+D2dqKFJgi7VTLE4BfqC0wPO8VlrD6Mc/sy
+      -----END RSA PRIVATE KEY-----
+      EOF
+      trad_pass = "h\u00E9llo-\u65E5\u672C\u8A9E"
+      assert_same_rsa rsa1024, OpenSSL::PKey.read(mri_trad_utf8, trad_pass)
+      assert_same_rsa rsa1024, OpenSSL::PKey::RSA.new(mri_trad_utf8, trad_pass)
+      assert_same_rsa rsa1024, OpenSSL::PKey.read(mri_trad_utf8, trad_pass.b)
+
+      [utf8_pass, bin_pass, latin1_pass].each do |pass|
+        trad = rsa2048.export("aes-128-cbc", pass)
+        assert_same_rsa rsa2048, OpenSSL::PKey.read(trad, pass)
+        assert_same_rsa rsa2048, OpenSSL::PKey::RSA.new(trad, pass.b)
+      end
+      latin1_trad = rsa2048.export("aes-128-cbc", latin1_pass)
+      assert_pkey_error { OpenSSL::PKey.read(latin1_trad, utf8_same_chars) }
+    end
+  end
+
   def test_encrypted_export_cipher_and_password_conversion
     rsa = Fixtures.pkey("rsa2048")
     pass = "password-long-enough-for-fips"

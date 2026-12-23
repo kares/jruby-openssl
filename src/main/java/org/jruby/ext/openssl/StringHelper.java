@@ -178,6 +178,32 @@ abstract class StringHelper {
         return result;
     }
 
+    // raw bytes as 0x00..0xFF chars; OpenSSL treats PEM/PKCS#8 passphrases as raw bytes
+    static char[] toRawPasswordChars(final ByteList byteList) {
+        final int length = byteList.getRealSize();
+        if (length == 0) return new char[0];
+
+        final byte[] bytes = byteList.getUnsafeBytes();
+        final int offset = byteList.getBegin();
+        final char[] result = new char[length];
+        for (int i = 0; i < length; i++) {
+            result[i] = (char) (bytes[offset + i] & 0xFF);
+        }
+        return result;
+    }
+
+    static char[] toRawPasswordChars(final char[] chars) {
+        if (chars == null || chars.length == 0) return chars;
+
+        final ByteBuffer byteBuf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars));
+        final char[] result = new char[byteBuf.remaining()];
+        for (int i = 0; i < result.length; i++) {
+            result[i] = (char) (byteBuf.get() & 0xFF);
+        }
+        if (byteBuf.hasArray()) Arrays.fill(byteBuf.array(), (byte) 0);
+        return result;
+    }
+
     static void clearChars(final char[] chars) {
         if (chars != null && chars.length > 0) Arrays.fill(chars, '\0');
     }

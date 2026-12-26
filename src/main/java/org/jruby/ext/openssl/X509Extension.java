@@ -34,10 +34,12 @@ import java.util.Arrays;
 import java.util.Hashtable;
 import java.util.Map;
 
+import org.bouncycastle.asn1.ASN1BitString;
 import org.bouncycastle.asn1.ASN1Boolean;
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1EncodableVector;
 import org.bouncycastle.asn1.ASN1Encoding;
+import org.bouncycastle.asn1.ASN1Enumerated;
 import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.DERIA5String;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
@@ -71,13 +73,13 @@ import org.jruby.Ruby;
 import org.jruby.RubyArray;
 import org.jruby.RubyClass;
 import org.jruby.RubyModule;
-import org.jruby.RubyNumeric;
 import org.jruby.RubyObject;
 import org.jruby.RubyString;
 import org.jruby.anno.JRubyMethod;
 import org.jruby.exceptions.RaiseException;
 import org.jruby.ext.openssl.log.Logger;
 import org.jruby.ext.openssl.shim.ASN1Shim;
+import org.jruby.runtime.Arity;
 import org.jruby.runtime.ThreadContext;
 import org.jruby.runtime.Visibility;
 import org.jruby.runtime.builtin.IRubyObject;
@@ -198,44 +200,33 @@ public class X509Extension extends RubyObject {
         this.objectID = oid;
     }
 
-    void setRealObjectID(final String oid) {
-        setRealObjectID( ASN1.getObjectID(getRuntime(), oid) );
-    }
-
+    // this.value holds byte[], ASN1Encodable, or null (uninitialized via allocate)
     final ASN1Encodable getRealValue() throws IOException {
         if ( value instanceof ASN1Encodable ) {
             return (ASN1Encodable) value;
         }
-        if ( value instanceof ASN1.ASN1Data ) {
-            return ((ASN1.ASN1Data) value).toASN1(getRuntime().getCurrentContext());
+        if ( value instanceof byte[] ) {
+            return ASN1.readObject((byte[]) value);
         }
-
-        if ( value == null ) throw new IllegalStateException("null extension value");
-
-        return ASN1.readObject( getRealValueEncoded() );
+        return null;
     }
 
     final byte[] getRealValueEncoded() throws IOException {
         if ( value instanceof byte[] ) return (byte[]) value;
-        if ( value instanceof RubyString ) return ((RubyString) value).getBytes();
-        if ( value instanceof String ) return ByteList.plain((String) value);
-        
-        if ( value instanceof ASN1OctetString ) { // initialize
+        if ( value instanceof ASN1OctetString ) {
             return ((ASN1OctetString) value).getOctets();
         }
-
-        return getRealValue().toASN1Primitive().getEncoded(ASN1Encoding.DER);
+        if ( value instanceof ASN1Encodable ) {
+            return ((ASN1Encodable) value).toASN1Primitive().getEncoded(ASN1Encoding.DER);
+        }
+        return ByteList.NULL_ARRAY;
     }
 
-    private IRubyObject getValue(final Ruby runtime) throws IOException {
-        if ( value instanceof RubyString ) {
-            return (RubyString) value; // explicitly set value
+    private static ASN1Encodable unwrapOctetString(final ASN1Encodable value) throws IOException {
+        if ( value instanceof ASN1OctetString ) {
+            return ASN1.readObject(((ASN1OctetString) value).getOctets());
         }
-        final ThreadContext context = runtime.getCurrentContext();
-        final byte[] enc = getRealValueEncoded();
-        IRubyObject extValue = runtime.newString( new ByteList(enc, false) );
-        extValue = ASN1.decodeImpl(context, _ASN1(runtime), extValue);
-        return extValue.callMethod(context, "value");
+        return value;
     }
 
     void setRealValue(final ASN1Encodable value) {
@@ -245,78 +236,120 @@ public class X509Extension extends RubyObject {
         this.value = value;
     }
 
-    //private void setRealValueEncoded(final byte[] value) {
-    //    this.value = value;
-    //}
-
     boolean isRealCritical() { return critical; }
 
     void setRealCritical(boolean critical) {
         this.critical = critical;
     }
 
+    // MRI: ossl_x509ext_initialize
     @JRubyMethod(name = "initialize", rest = true, visibility = Visibility.PRIVATE)
     public IRubyObject initialize(final ThreadContext context, final IRubyObject[] args) {
-        if ( args.length == 1 ) {
-            final byte[] bytes = to_der_if_possible(context, args[0]).asString().getBytes();
-            try {
-                ASN1Sequence seq = (ASN1Sequence) ASN1.readObject(bytes);
-                setRealObjectID( (ASN1ObjectIdentifier) seq.getObjectAt(0) );
-                final ASN1Encodable criticalOrValue = seq.getObjectAt(1);
-                if ( criticalOrValue instanceof ASN1Boolean ) {
-                    setRealCritical( ((ASN1Boolean) criticalOrValue).isTrue() );
-                    this.value = ( (DEROctetString) seq.getObjectAt(2) ).getOctets(); // byte[]
-                }
-                else {
-                    this.value = ( (DEROctetString) criticalOrValue ).getOctets(); // byte[]
-                }
-            }
-            catch (IOException e) {
-                throw newExtensionError(context.runtime, e);
-            }
+        final Ruby runtime = context.runtime;
+        final int argc = Arity.checkArgumentCount(runtime, args, 1, 3);
+        if ( argc == 1 ) {
+            final byte[] bytes = to_der_if_possible(context, args[0]).convertToString().getBytes();
+            initializeFromDER(runtime, bytes);
+            return this;
         }
-        else if ( args.length > 1 ) {
-            setRealObjectID( ASN1.getObjectID(context.runtime, args[0].toString()) );
-            this.value = args[1]; // a RubyString
-        }
-        else { // args.length < 1
-            throw context.runtime.newArgumentError("wrong number of arguments (0 for 1..3)");
-        }
-
-        if ( args.length > 2 ) setRealCritical( args[2].isTrue() );
+        set_oid(context, args[0]);
+        set_value(context, args[1]);
+        if ( argc > 2 ) set_critical(context, args[2]);
 
         return this;
     }
 
+    // OpenSSL: d2i_X509_EXTENSION
+    private void initializeFromDER(final Ruby runtime, final byte[] bytes) {
+        final ASN1Primitive obj;
+        try {
+            obj = ASN1.readObject(bytes);
+        }
+        catch (IOException | IllegalArgumentException e) {
+            throw newExtensionError(runtime, e);
+        }
+        if ( !(obj instanceof ASN1Sequence) ) {
+            throw newExtensionError(runtime, "nested asn1 error");
+        }
+        final ASN1Sequence seq = (ASN1Sequence) obj;
+        final int size = seq.size();
+        if ( size < 2 ) {
+            throw newExtensionError(runtime, "field missing");
+        }
+        if ( size > 3 ) {
+            throw newExtensionError(runtime, "sequence length mismatch");
+        }
+        final ASN1Encodable oidObj = seq.getObjectAt(0);
+        if ( !(oidObj instanceof ASN1ObjectIdentifier) ) {
+            throw newExtensionError(runtime, "nested asn1 error");
+        }
+        final boolean crit;
+        final ASN1Encodable valObj;
+        if ( size == 3 ) {
+            final ASN1Encodable critObj = seq.getObjectAt(1);
+            if ( !(critObj instanceof ASN1Boolean) ) {
+                throw newExtensionError(runtime, "nested asn1 error");
+            }
+            crit = ((ASN1Boolean) critObj).isTrue();
+            valObj = seq.getObjectAt(2);
+        }
+        else {
+            crit = false;
+            valObj = seq.getObjectAt(1);
+        }
+        if ( !(valObj instanceof ASN1OctetString) ) {
+            throw newExtensionError(runtime, "nested asn1 error");
+        }
+        setRealObjectID((ASN1ObjectIdentifier) oidObj);
+        setRealCritical(crit);
+        this.value = ((ASN1OctetString) valObj).getOctets();
+    }
+
+    // MRI: ossl_x509ext_initialize_copy
     @JRubyMethod(visibility = Visibility.PRIVATE)
     @Override
     public IRubyObject initialize_copy(final IRubyObject original) {
         if (this == original) return this;
         checkFrozen();
+        if (!(original instanceof X509Extension)) {
+            throw getRuntime().newTypeError(original, _Extension(getRuntime()));
+        }
 
         final X509Extension that = (X509Extension) original;
-        this.value = that.value;
+        this.value = (that.value instanceof byte[]) ? ((byte[]) that.value).clone() : that.value;
         this.objectID = that.objectID;
         this.critical = that.critical;
         return this;
     }
 
+    // MRI: ossl_x509ext_get_oid
     @JRubyMethod
     public IRubyObject oid(final ThreadContext context) {
         return context.runtime.newString( oidSym(context.runtime) );
     }
 
     private String oidSym(final Ruby runtime) {
+        if ( objectID == null ) return "NULL";
         final String name = ASN1.oid2Sym(runtime, objectID, true);
         return name == null ? objectID.toString() : name;
     }
 
+    // MRI: ossl_x509ext_set_oid
     @JRubyMethod(name = "oid=")
-    public IRubyObject set_oid(final ThreadContext context, IRubyObject arg) {
-        if ( arg instanceof RubyString ) {
-            setRealObjectID( arg.toString() ); return arg;
+    public IRubyObject set_oid(final ThreadContext context, final IRubyObject arg) {
+        final Ruby runtime = context.runtime;
+        final RubyString str = arg.convertToString();
+        final String oid = str.toString();
+        if ( oid.indexOf('\0') >= 0 ) {
+            throw runtime.newArgumentError("string contains null byte");
         }
-        throw context.runtime.newTypeError(arg, context.runtime.getString());
+        try {
+            setRealObjectID(ASN1.getObjectID(runtime, oid));
+        }
+        catch (IllegalArgumentException e) {
+            throw newExtensionError(runtime, "OBJ_txt2obj: " + e.getMessage());
+        }
+        return str;
     }
 
     private static final byte[] NULL = ByteList.NULL_ARRAY;
@@ -345,21 +378,28 @@ public class X509Extension extends RubyObject {
     private static final byte[] Unspecified = {'U', 'n', 's', 'p', 'e', 'c', 'i', 'f', 'i', 'e', 'd'};
     private static final byte[] keyid_ = {'k', 'e', 'y', 'i', 'd', ':'};
 
+    // MRI: ossl_x509ext_get_value
     @JRubyMethod
     public RubyString value(final ThreadContext context) {
-        if ( this.value instanceof RubyString ) { // return the same as set
-            return (RubyString) this.value;
+        final Ruby runtime = context.runtime;
+        final byte[] enc;
+        try {
+            enc = getRealValueEncoded();
+        }
+        catch (IOException e) {
+            LOG.debugStack(runtime, null, e);
+            throw newExtensionError(runtime, e);
+        }
+        if ( objectID == null ) {
+            return printableValue(runtime, enc);
         }
 
-        final Ruby runtime = context.runtime;
-        final String oid = getRealObjectID().getId();
+        final String oid = objectID.getId();
         try {
             if ( oid.equals("2.5.29.30") ) { // nameConstraints
-                ASN1Encodable value = getRealValue();
-                if ( value instanceof ASN1OctetString ) {
-                    value = ASN1.readObject( ((ASN1OctetString) value).getOctets() );
-                }
-                final NameConstraints nameConstraints = NameConstraints.getInstance(value);
+                final ASN1Encodable asn1 = unwrapOctetString(getRealValue());
+                final NameConstraints nameConstraints = NameConstraints.getInstance(asn1);
+                if ( nameConstraints == null ) return printableValue(runtime, enc);
                 final ByteList val = new ByteList(64);
                 appendGeneralSubtrees(val, "Permitted", nameConstraints.getPermittedSubtrees());
                 appendGeneralSubtrees(val, "Excluded", nameConstraints.getExcludedSubtrees());
@@ -368,19 +408,11 @@ public class X509Extension extends RubyObject {
 
             if ( oid.equals("2.5.29.19") ) { // basicConstraints
                 // cA is DEFAULT FALSE (omitted in DER)
-                final byte[] enc = getRealValueEncoded();
-                final BasicConstraints constraints;
-                try {
-                    final ASN1Primitive obj = ASN1.readObject(enc);
-                    if (!(obj instanceof ASN1Sequence) || ((ASN1Sequence) obj).size() > 2) {
-                        return printableValue(runtime, enc);
-                    }
-                    constraints = BasicConstraints.getInstance(obj);
-                }
-                catch (IOException | IllegalArgumentException | IllegalStateException e) {
-                    LOG.debugStack(runtime, null, e);
+                final ASN1Primitive obj = ASN1.readObject(enc);
+                if ( !(obj instanceof ASN1Sequence) || ((ASN1Sequence) obj).size() > 2 ) {
                     return printableValue(runtime, enc);
                 }
+                final BasicConstraints constraints = BasicConstraints.getInstance(obj);
                 final ByteList val = new ByteList(32);
                 val.append(CA_);
                 val.append(constraints.isCA() ? TRUE : FALSE);
@@ -391,41 +423,49 @@ public class X509Extension extends RubyObject {
                 }
                 return runtime.newString(val);
             }
+
             if ( oid.equals("2.5.29.15") ) { // keyUsage
-                final byte[] enc = getRealValueEncoded();
-                byte b3 = 0; byte b2 = enc[2]; if ( enc.length > 3 ) b3 = enc[3];
+                final ASN1Primitive obj = ASN1.readObject(enc);
+                if ( !(obj instanceof ASN1BitString) ) return printableValue(runtime, enc);
+                final byte[] bits = ((ASN1BitString) obj).getBytes();
+                final byte b0 = bits.length > 0 ? bits[0] : 0;
+                final byte b1 = bits.length > 1 ? bits[1] : 0;
                 final ByteList val = new ByteList(64); byte[] sep = NULL;
-                if ((b2 & (byte) 128) != 0) {
-                    val.append(sep); val.append(Decipher_Only); sep = SEP;
-                }
-                if ((b3 & (byte) 128) != 0) {
+                if ((b0 & (byte) 128) != 0) {
                     val.append(sep); val.append(Digital_Signature); sep = SEP;
                 }
-                if ((b3 & (byte) 64) != 0) {
+                if ((b0 & (byte) 64) != 0) {
                     val.append(sep); val.append(Non_Repudiation); sep = SEP;
                 }
-                if ((b3 & (byte) 32) != 0) {
+                if ((b0 & (byte) 32) != 0) {
                     val.append(sep); val.append(Key_Encipherment); sep = SEP;
                 }
-                if ((b3 & (byte) 16) != 0) {
+                if ((b0 & (byte) 16) != 0) {
                     val.append(sep); val.append(Data_Encipherment); sep = SEP;
                 }
-                if ((b3 & (byte) 8) != 0) {
+                if ((b0 & (byte) 8) != 0) {
                     val.append(sep); val.append(Key_Agreement); sep = SEP;
                 }
-                if ((b3 & (byte) 4) != 0) {
+                if ((b0 & (byte) 4) != 0) {
                     val.append(sep); val.append(Certificate_Sign); sep = SEP;
                 }
-                if ((b3 & (byte) 2) != 0) {
+                if ((b0 & (byte) 2) != 0) {
                     val.append(sep); val.append(CRL_Sign); sep = SEP;
                 }
-                if ((b3 & (byte) 1) != 0) {
-                    val.append(sep); val.append(Encipher_Only); // sep = SEP;
+                if ((b0 & (byte) 1) != 0) {
+                    val.append(sep); val.append(Encipher_Only); sep = SEP;
+                }
+                if ((b1 & (byte) 128) != 0) {
+                    val.append(sep); val.append(Decipher_Only);
                 }
                 return runtime.newString(val);
             }
+
             if ( oid.equals("2.16.840.1.113730.1.1") ) { // nsCertType
-                final byte b0 = getRealValueEncoded()[0];
+                final ASN1Primitive obj = ASN1.readObject(enc);
+                if ( !(obj instanceof ASN1BitString) ) return printableValue(runtime, enc);
+                final byte[] bits = ((ASN1BitString) obj).getBytes();
+                final byte b0 = bits.length > 0 ? bits[0] : 0;
                 final ByteList val = new ByteList(64); byte[] sep = NULL;
                 if ((b0 & (byte) 128) != 0) {
                     val.append(sep); val.append(SSL_Client); sep = SEP;
@@ -455,254 +495,203 @@ public class X509Extension extends RubyObject {
             }
 
             if ( oid.equals("2.5.29.14") ) { // subjectKeyIdentifier
-                ASN1Encodable value = getRealValue();
-                if ( value instanceof ASN1OctetString ) {
-                    byte[] octets = ((ASN1OctetString) value).getOctets();
+                ASN1Encodable asn1 = getRealValue();
+                if ( this.value instanceof ASN1OctetString ) {
+                    byte[] octets = ((ASN1OctetString) asn1).getOctets();
                     if ( octets.length > 0 && octets[0] == BERTags.OCTET_STRING ) {
-                        value = ASN1.readObject( octets ); // read nested octets
+                        asn1 = ASN1.readObject(octets); // read nested octets
                     }
                 }
-                return runtime.newString( hexBytes( keyidBytes(value.toASN1Primitive()), 0 ) );
+                if ( !(asn1 instanceof ASN1OctetString) ) return printableValue(runtime, enc);
+                return runtime.newString( hexBytes( ((ASN1OctetString) asn1).getOctets(), 0 ) );
             }
 
             if ( oid.equals("2.5.29.35") ) { // authorityKeyIdentifier
-                ASN1Encodable value = getRealValue();
-
-                if (value instanceof ASN1OctetString) {
-                    value = ASN1.readObject( ((ASN1OctetString) value).getOctets() );
-                }
+                final ASN1Encodable asn1 = unwrapOctetString(getRealValue());
+                if ( !(asn1 instanceof ASN1Sequence) ) return printableValue(runtime, enc);
 
                 final ByteList val = new ByteList(72);
+                final ASN1Sequence seq = (ASN1Sequence) asn1;
+                final int size = seq.size();
+                if ( size == 0 ) return RubyString.newEmptyString(runtime);
 
-                if (value instanceof ASN1Sequence) {
-                    final ASN1Sequence seq = (ASN1Sequence) value;
-                    final int size = seq.size();
-                    if ( size == 0 ) return RubyString.newEmptyString(runtime);
-
-                    for ( int i = 0; i < size; i++ ) {
-                        final ASN1Encodable enc = seq.getObjectAt(i);
-                        if (enc instanceof ASN1TaggedObject) {
-                            ASN1Primitive obj = ASN1Shim.getTaggedObject((ASN1TaggedObject) enc);
-                            switch( ((ASN1TaggedObject) enc).getTagNo() ) {
-                                case 0 :
-                                    ASN1Primitive keyid = obj.toASN1Primitive();
-                                    val.append(keyid_);
-                                    hexBytes( keyidBytes(keyid), val );
-                                    break;
-                                case 1 :
-                                    GeneralName name;
-                                    if (obj instanceof ASN1Sequence) { // GeneralNames -> toASN1Primitive()
-                                        GeneralName[] names = GeneralNames.getInstance(obj).getNames();
-                                        name = names.length > 0 ? names[0] : null;
-                                    } else {
-                                        name = GeneralName.getInstance(obj);
-                                    }
-                                    if (name != null) formatGeneralName(name, val, true);
-                                    break;
-                                case 2 : // serial
-                                    val.append(new byte[] { 's','e','r','i','a','l',':' });
-                                    if (obj instanceof ASN1Integer) {
-                                        hexBytes( ((ASN1Integer) obj).getValue().toByteArray(), val);
-                                    }
-                                    else {
-                                        hexBytes( ((ASN1OctetString) obj ).getOctets(), val );
-                                    }
-                                    break;
-                            }
-                        } else if (size == 1) {
-                            ASN1Primitive keyid = enc.toASN1Primitive();
-                            hexBytes( keyidBytes(keyid), val );
+                for ( int i = 0; i < size; i++ ) {
+                    final ASN1Encodable item = seq.getObjectAt(i);
+                    if ( item instanceof ASN1TaggedObject ) {
+                        ASN1Primitive obj = ASN1Shim.getTaggedObject((ASN1TaggedObject) item);
+                        switch ( ((ASN1TaggedObject) item).getTagNo() ) {
+                            case 0 :
+                                ASN1Primitive keyid = obj.toASN1Primitive();
+                                val.append(keyid_);
+                                hexBytes( keyidBytes(keyid), val );
+                                break;
+                            case 1 :
+                                GeneralName name;
+                                if (obj instanceof ASN1Sequence) { // GeneralNames -> toASN1Primitive()
+                                    GeneralName[] names = GeneralNames.getInstance(obj).getNames();
+                                    name = names.length > 0 ? names[0] : null;
+                                } else {
+                                    name = GeneralName.getInstance(obj);
+                                }
+                                if (name != null) formatGeneralName(name, val, true);
+                                break;
+                            case 2 : // serial
+                                val.append(new byte[] { 's','e','r','i','a','l',':' });
+                                if (obj instanceof ASN1Integer) {
+                                    hexBytes( ((ASN1Integer) obj).getValue().toByteArray(), val );
+                                }
+                                else if (obj instanceof ASN1OctetString) {
+                                    hexBytes( ((ASN1OctetString) obj).getOctets(), val );
+                                }
+                                else {
+                                    return printableValue(runtime, enc);
+                                }
+                                break;
                         }
-                        val.append('\n');
+                    } else if ( size == 1 ) {
+                        ASN1Primitive keyid = item.toASN1Primitive();
+                        hexBytes( keyidBytes(keyid), val );
                     }
-                    return runtime.newString( val );
+                    val.append('\n');
                 }
-
-                hexBytes( keyidBytes(value.toASN1Primitive()), val ).append('\n');
                 return runtime.newString( val );
             }
 
             if ( oid.equals("2.5.29.21") ) { // CRLReason
-                final IRubyObject value = getValue(runtime);
-                switch ( RubyNumeric.fix2int(value) ) {
-                    case 0:
-                        return runtime.newString(new ByteList(Unspecified));
-                    case 1:
-                        return RubyString.newString(runtime, "Key Compromise");
-                    case 2:
-                        return RubyString.newString(runtime, "CA Compromise");
-                    case 3:
-                        return RubyString.newString(runtime, "Affiliation Changed");
-                    case 4:
-                        return RubyString.newString(runtime, "Superseded");
-                    case 5:
-                        return RubyString.newString(runtime, "Cessation Of Operation");
-                    case 6:
-                        return RubyString.newString(runtime, "Certificate Hold");
-                    case 8:
-                        return RubyString.newString(runtime, "Remove From CRL");
-                    case 9:
-                        return RubyString.newString(runtime, "Privilege Withdrawn");
-                    default:
-                        return runtime.newString(new ByteList(Unspecified));
+                final ASN1Encodable asn1 = unwrapOctetString(getRealValue());
+                if ( !(asn1 instanceof ASN1Enumerated) ) return printableValue(runtime, enc);
+                final BigInteger reason = ((ASN1Enumerated) asn1).getValue();
+                if ( reason.bitLength() < 32 ) {
+                    switch ( reason.intValue() ) {
+                        case 0:
+                            return runtime.newString(new ByteList(Unspecified));
+                        case 1:
+                            return RubyString.newString(runtime, "Key Compromise");
+                        case 2:
+                            return RubyString.newString(runtime, "CA Compromise");
+                        case 3:
+                            return RubyString.newString(runtime, "Affiliation Changed");
+                        case 4:
+                            return RubyString.newString(runtime, "Superseded");
+                        case 5:
+                            return RubyString.newString(runtime, "Cessation Of Operation");
+                        case 6:
+                            return RubyString.newString(runtime, "Certificate Hold");
+                        case 8:
+                            return RubyString.newString(runtime, "Remove From CRL");
+                        case 9:
+                            return RubyString.newString(runtime, "Privilege Withdrawn");
+                        case 10:
+                            return RubyString.newString(runtime, "AA Compromise");
+                    }
                 }
+                return RubyString.newString(runtime, reason.toString());
             }
 
             if ( oid.equals("2.5.29.17") || oid.equals("2.5.29.18") ) { // subjectAltName || issuerAltName
-                try {
-                    ASN1Encodable value = getRealValue();
-                    final ByteList val = new ByteList(64);
-                    if ( value instanceof ASN1TaggedObject ) {
-                        formatGeneralName(GeneralName.getInstance(value), val, false);
-                        return runtime.newString( val );
-                    }
-                    if ( value instanceof GeneralName ) {
-                        formatGeneralName((GeneralName) value, val, false);
-                        return runtime.newString( val );
-                    }
-                    if ( value instanceof ASN1OctetString ) {
-                        // decoded octets will end up as an ASN1Sequence instance :
-                        value = ASN1.readObject( ((ASN1OctetString) value).getOctets());
-                    }
-                    if ( value instanceof ASN1TaggedObject ) { // DERTaggedObject (issuerAltName wrapping)
-                        formatGeneralName(GeneralName.getInstance(value), val, false);
-                        return runtime.newString( val );
-                    }
-
-                    final GeneralName[] names = GeneralNames.getInstance(value).getNames();
-                    for ( int i = 0; i < names.length; i++ ) {
-                        boolean other = formatGeneralName(names[i], val, false);
-                        if ( i < names.length - 1 ) {
-                            if ( other ) val.append(';'); else val.append(',').append(' ');
-                        }
-                    }
+                ASN1Encodable asn1 = getRealValue();
+                final ByteList val = new ByteList(64);
+                if ( asn1 instanceof ASN1TaggedObject ) {
+                    formatGeneralName(GeneralName.getInstance(asn1), val, false);
                     return runtime.newString( val );
                 }
-                catch (IllegalArgumentException e) {
-                    LOG.debugStack(runtime, null, e);
-                    return rawValueAsString(context);
+                if ( asn1 instanceof GeneralName ) {
+                    formatGeneralName((GeneralName) asn1, val, false);
+                    return runtime.newString( val );
                 }
+                asn1 = unwrapOctetString(asn1);
+                if ( asn1 instanceof ASN1TaggedObject ) { // DERTaggedObject (issuerAltName wrapping)
+                    formatGeneralName(GeneralName.getInstance(asn1), val, false);
+                    return runtime.newString( val );
+                }
+                final GeneralNames generalNames = GeneralNames.getInstance(asn1);
+                if ( generalNames == null ) return printableValue(runtime, enc);
+                final GeneralName[] names = generalNames.getNames();
+                for ( int i = 0; i < names.length; i++ ) {
+                    boolean other = formatGeneralName(names[i], val, false);
+                    if ( i < names.length - 1 ) {
+                        if ( other ) val.append(';'); else val.append(',').append(' ');
+                    }
+                }
+                return runtime.newString( val );
             }
 
             if ( oid.equals("2.5.29.37") ) { // extendedKeyUsage
+                final ASN1Encodable asn1 = unwrapOctetString(getRealValue());
+                if ( !(asn1 instanceof ASN1Sequence) ) return printableValue(runtime, enc);
+                final ASN1Sequence seq = (ASN1Sequence) asn1;
                 final ByteList val = new ByteList(64);
-
-                if ( this.value instanceof ASN1Sequence ) { // opt "short" path
-                    final ASN1Sequence seq = (ASN1Sequence) this.value;
-                    final int size = seq.size();
-                    for ( int i = 0; i < size; i++ ) {
-                        ASN1Encodable o = seq.getObjectAt(i);
-                        String name = o.toString();
-                        Integer nid = ASN1.oid2nid(runtime, new ASN1ObjectIdentifier(name));
-                        if ( nid != null ) name = ASN1.nid2ln(runtime, nid);
-                        if ( name == null ) name = o.toString();
-                        val.append( ByteList.plain(name) );
-                        if ( i < size - 1 ) val.append(',').append(' ');
-                    }
-                    return runtime.newString( val );
-                }
-
-                final IRubyObject value = getValue(runtime);
-                if ( value instanceof RubyArray ) {
-                    final RubyArray arr = (RubyArray) value;
-                    final int size = arr.size();
-                    for ( int i = 0; i < size; i++ ) {
-                        IRubyObject entry = arr.eltInternal(i);
-                        if ( "ObjectId".equals(entry.getMetaClass().getBaseName()) ) {
-                            entry = entry.callMethod(context, "ln");
-                        }
-                        else if ( entry.respondsTo("value") ) {
-                            entry = entry.callMethod(context, "value");
-                        }
-                        val.append( entry.asString().getByteList() );
-                        if ( i < size - 1 ) val.append(',').append(' ');
-                    }
+                final int size = seq.size();
+                for ( int i = 0; i < size; i++ ) {
+                    final ASN1Encodable o = seq.getObjectAt(i);
+                    if ( !(o instanceof ASN1ObjectIdentifier) ) return printableValue(runtime, enc);
+                    final ASN1ObjectIdentifier ekuOid = (ASN1ObjectIdentifier) o;
+                    final Integer nid = ASN1.oid2nid(runtime, ekuOid);
+                    String name = nid != null ? ASN1.nid2ln(runtime, nid) : null;
+                    if ( name == null ) name = ekuOid.getId();
+                    val.append( ByteList.plain(name) );
+                    if ( i < size - 1 ) val.append(',').append(' ');
                 }
                 return runtime.newString( val );
             }
 
             if ( oid.equals("2.5.29.31") ) { // crlDistributionPoints
-                try {
-                    ASN1Encodable value = getRealValue();
-                    final ByteList val = new ByteList(64);
+                final ASN1Encodable asn1 = unwrapOctetString(getRealValue());
+                final CRLDistPoint distPoint = CRLDistPoint.getInstance(asn1);
+                if ( distPoint == null ) return printableValue(runtime, enc);
+                final ByteList val = new ByteList(64);
+                final DistributionPoint[] points = distPoint.getDistributionPoints();
 
-                    if ( value instanceof ASN1OctetString ) {
-                        value = ASN1.readObject( ((ASN1OctetString) value).getOctets() );
-                    }
+                for ( int i = 0; i < points.length; i++ ) {
+                    if ( i > 0 ) val.append('\n').append('\n');
 
-                    final CRLDistPoint distPoint = CRLDistPoint.getInstance(value);
-                    final DistributionPoint[] points = distPoint.getDistributionPoints();
+                    final DistributionPoint point = points[i];
+                    final DistributionPointName dpName = point.getDistributionPoint();
 
-                    for ( int i = 0; i < points.length; i++ ) {
-                        if ( i > 0 ) val.append('\n').append('\n');
+                    if ( dpName != null && dpName.getType() == DistributionPointName.FULL_NAME ) {
+                        val.append(ByteList.plain("Full Name:"));
+                        val.append('\n');
 
-                        final DistributionPoint point = points[i];
-                        final DistributionPointName dpName = point.getDistributionPoint();
-
-                        if ( dpName != null && dpName.getType() == DistributionPointName.FULL_NAME ) {
-                            val.append(ByteList.plain("Full Name:"));
-                            val.append('\n');
-
-                            final GeneralNames generalNames = GeneralNames.getInstance(dpName.getName());
-                            final GeneralName[] names = generalNames.getNames();
-                            for ( int j = 0; j < names.length; j++ ) {
-                                val.append(ByteList.plain("  "));
-                                formatGeneralName(names[j], val, false);
-                                if ( j < names.length - 1 ) val.append('\n');
-                            }
-                        }
-                        else if ( dpName != null && dpName.getType() == DistributionPointName.NAME_RELATIVE_TO_CRL_ISSUER ) {
-                            val.append(ByteList.plain("Relative Name:"));
-                            val.append('\n').append(' ').append(' ');
-                            val.append(ByteList.plain(dpName.getName().toString()));
+                        final GeneralNames generalNames = GeneralNames.getInstance(dpName.getName());
+                        final GeneralName[] names = generalNames.getNames();
+                        for ( int j = 0; j < names.length; j++ ) {
+                            val.append(ByteList.plain("  "));
+                            formatGeneralName(names[j], val, false);
+                            if ( j < names.length - 1 ) val.append('\n');
                         }
                     }
-
-                    return runtime.newString( val );
+                    else if ( dpName != null && dpName.getType() == DistributionPointName.NAME_RELATIVE_TO_CRL_ISSUER ) {
+                        val.append(ByteList.plain("Relative Name:"));
+                        val.append('\n').append(' ').append(' ');
+                        val.append(ByteList.plain(dpName.getName().toString()));
+                    }
                 }
-                catch (IllegalArgumentException e) {
-                    LOG.debugStack(runtime, null, e);
-                    return rawValueAsString(context);
-                }
+                return runtime.newString( val );
             }
 
             if ( oid.equals("1.3.6.1.5.5.7.1.1") ) { // authorityInfoAccess
-                try {
-                    ASN1Encodable value = getRealValue();
-                    final ByteList val = new ByteList(64);
+                final ASN1Encodable asn1 = unwrapOctetString(getRealValue());
+                final AuthorityInformationAccess infoAccess = AuthorityInformationAccess.getInstance(asn1);
+                if ( infoAccess == null ) return printableValue(runtime, enc);
+                final ByteList val = new ByteList(64);
+                final AccessDescription[] descriptions = infoAccess.getAccessDescriptions();
 
-                    if ( value instanceof ASN1OctetString ) {
-                        value = ASN1.readObject( ((ASN1OctetString) value).getOctets() );
-                    }
+                for ( int i = 0; i < descriptions.length; i++ ) {
+                    if ( i > 0 ) val.append('\n');
 
-                    final AuthorityInformationAccess infoAccess = AuthorityInformationAccess.getInstance(value);
-                    final AccessDescription[] descriptions = infoAccess.getAccessDescriptions();
-
-                    for ( int i = 0; i < descriptions.length; i++ ) {
-                        if ( i > 0 ) val.append('\n');
-
-                        final AccessDescription description = descriptions[i];
-                        val.append( ByteList.plain( accessDescriptionMethodName(runtime, description) ) );
-                        val.append(' ').append('-').append(' ');
-                        formatGeneralName(description.getAccessLocation(), val, false);
-                    }
-
-                    return runtime.newString( val );
+                    final AccessDescription description = descriptions[i];
+                    val.append( ByteList.plain( accessDescriptionMethodName(runtime, description) ) );
+                    val.append(' ').append('-').append(' ');
+                    formatGeneralName(description.getAccessLocation(), val, false);
                 }
-                catch (IllegalArgumentException e) {
-                    LOG.debugStack(runtime, null, e);
-                    return rawValueAsString(context);
-                }
+                return runtime.newString( val );
             }
 
             if ( oid.equals("2.5.29.32") ) { // certificatePolicies
-                ASN1Encodable value = getRealValue();
-                if (value instanceof ASN1OctetString) {
-                    value = ASN1.readObject(((ASN1OctetString) value).getOctets());
-                }
-
+                final ASN1Encodable asn1 = unwrapOctetString(getRealValue());
+                final ASN1Sequence policies = ASN1Sequence.getInstance(asn1);
+                if ( policies == null ) return printableValue(runtime, enc);
                 final ByteList val = new ByteList(64);
-                final ASN1Sequence policies = ASN1Sequence.getInstance(value);
                 for (int i = 0; i < policies.size(); i++) {
                     if (i > 0) val.append('\n');
                     final ASN1Sequence policy = ASN1Sequence.getInstance(policies.getObjectAt(i));
@@ -723,26 +712,31 @@ public class X509Extension extends RubyObject {
                 return runtime.newString(val);
             }
 
-            return rawValueAsString(context);
+            return rawValueAsString(context, enc);
         }
-        catch (IOException e) {
+        catch (IOException | IllegalArgumentException | IllegalStateException | IndexOutOfBoundsException e) {
+            // matches OpenSSL X509V3_EXT_print fallback to ASN1_STRING_print
             LOG.debugStack(runtime, null, e);
-            throw newExtensionError(runtime, e);
+            return printableValue(runtime, enc);
         }
     }
 
-    private RubyString rawValueAsString(final ThreadContext context) throws IOException {
+    private static IRubyObject decodeASN1Value(final ThreadContext context, final byte[] enc) throws IOException {
+        final Ruby runtime = context.runtime;
+        IRubyObject extValue = runtime.newString(new ByteList(enc, false));
+        extValue = ASN1.decodeImpl(context, _ASN1(runtime), extValue);
+        return extValue.callMethod(context, "value");
+    }
+
+    private RubyString rawValueAsString(final ThreadContext context, final byte[] enc) {
         final Ruby runtime = context.runtime;
         final IRubyObject value;
         try {
-            value = getValue(runtime); // e.g. [ ASN1::UTF8String, ... ]
+            value = decodeASN1Value(context, enc); // e.g. [ ASN1::UTF8String, ... ]
         }
-        catch (IOException|IllegalArgumentException e) {
-            // a generic extension may be syntactically valid DER but still fail when we try
-            // to map its payload into ASN.1 object model (e.g. because of unsupported nested tags).
-            // MRI/OpenSSL still renders the raw extension bytes in to_text instead of raising.
+        catch (IOException | IllegalArgumentException | IndexOutOfBoundsException e) {
             LOG.debugStack(runtime, "rawValueAsString", e);
-            return newString(runtime, getRealValueEncoded());
+            return printableValue(runtime, enc);
         }
         if ( value instanceof RubyArray ) {
             final RubyArray arr = (RubyArray) value;
@@ -1029,24 +1023,28 @@ public class X509Extension extends RubyObject {
         return new Hashtable();
     }
 
+    // MRI: ossl_x509ext_set_value
     @JRubyMethod(name = "value=")
-    public IRubyObject set_value(final ThreadContext context, IRubyObject arg) {
-        arg = to_der_if_possible(context, arg);
-        this.value = arg.asString();
-        return arg;
+    public IRubyObject set_value(final ThreadContext context, final IRubyObject arg) {
+        final RubyString str = to_der_if_possible(context, arg).convertToString();
+        this.value = str.getBytes();
+        return str;
     }
 
+    // MRI: ossl_x509ext_get_critical
     @JRubyMethod(name = "critical?")
     public IRubyObject critical_p(final ThreadContext context) {
         return context.runtime.newBoolean(isRealCritical());
     }
 
+    // MRI: ossl_x509ext_set_critical
     @JRubyMethod(name = "critical=")
     public IRubyObject set_critical(final ThreadContext context, IRubyObject arg) {
         setRealCritical(arg.isTrue());
         return arg;
     }
 
+    // MRI: ossl_x509ext_get_value_der
     @JRubyMethod
     public RubyString value_der(final ThreadContext context) {
         try {
@@ -1057,6 +1055,7 @@ public class X509Extension extends RubyObject {
         }
     }
 
+    // MRI: ossl_x509ext_to_der
     @JRubyMethod
     public RubyString to_der() {
         try {
@@ -1072,8 +1071,11 @@ public class X509Extension extends RubyObject {
     }
 
     ASN1Sequence toASN1Sequence() throws IOException {
+        if ( objectID == null ) {
+            throw new IOException("illegal zero content");
+        }
         final ASN1EncodableVector vec = new ASN1EncodableVector();
-        vec.add( getRealObjectID() );
+        vec.add( objectID );
         if ( critical ) vec.add( ASN1Boolean.TRUE );
         vec.add( new DEROctetString( getRealValueEncoded() ) );
         return new DLSequence(vec);

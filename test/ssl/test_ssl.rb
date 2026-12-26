@@ -265,16 +265,36 @@ class TestSSL < TestCase
 
     @svr_cert = self_cert
     @svr_key = self_key
-    start_server0(PORT, OpenSSL::SSL::VERIFY_NONE, true) do |server, port|
-      ctx = OpenSSL::SSL::SSLContext.new
+    ctx_proc = proc { |sctx| sctx.options &= ~OpenSSL::SSL::OP_NO_TICKET }
+    start_server0(PORT, OpenSSL::SSL::VERIFY_NONE, true, ctx_proc: ctx_proc) do |_server, port|
+      ctx = OpenSSL::SSL::SSLContext.new("TLSv1_2")
       ctx.verify_mode = OpenSSL::SSL::VERIFY_NONE
-      sock = TCPSocket.new("127.0.0.1", port)
-      ssl = OpenSSL::SSL::SSLSocket.new(sock, ctx)
-      ssl.connect
-      assert_equal OpenSSL::X509::V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT, ssl.verify_result
-    ensure
-      ssl&.close rescue nil
-      sock&.close rescue nil
+      sess = nil
+      begin
+        sock = TCPSocket.new("127.0.0.1", port)
+        ssl = OpenSSL::SSL::SSLSocket.new(sock, ctx)
+        ssl.hostname = "localhost"
+        ssl.connect
+        assert_equal OpenSSL::X509::V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT, ssl.verify_result
+        sess = ssl.session
+      ensure
+        ssl&.close rescue nil
+        sock&.close rescue nil
+      end
+
+      # resumed session retains the session's original verify_result
+      begin
+        sock2 = TCPSocket.new("127.0.0.1", port)
+        ssl2 = OpenSSL::SSL::SSLSocket.new(sock2, ctx)
+        ssl2.hostname = "localhost"
+        ssl2.session = sess if sess
+        ssl2.connect
+        assert ssl2.session_reused?
+        assert_equal OpenSSL::X509::V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT, ssl2.verify_result
+      ensure
+        ssl2&.close rescue nil
+        sock2&.close rescue nil
+      end
     end
   end
 
@@ -297,18 +317,68 @@ class TestSSL < TestCase
 
   def test_verify_result_with_verify_peer_valid_cert
     # VERIFY_PEER with trusted CA: connect succeeds, verify_result is V_OK
-    start_server0(PORT, OpenSSL::SSL::VERIFY_NONE, true) do |server, port|
-      ctx = OpenSSL::SSL::SSLContext.new
+    ctx_proc = proc { |sctx| sctx.options &= ~OpenSSL::SSL::OP_NO_TICKET }
+    start_server0(PORT, OpenSSL::SSL::VERIFY_NONE, true, ctx_proc: ctx_proc) do |_server, port|
+      ctx = OpenSSL::SSL::SSLContext.new("TLSv1_2")
       ctx.verify_mode = OpenSSL::SSL::VERIFY_PEER
       ctx.cert_store = OpenSSL::X509::Store.new
       ctx.cert_store.add_cert(@ca_cert)
-      sock = TCPSocket.new("127.0.0.1", port)
-      ssl = OpenSSL::SSL::SSLSocket.new(sock, ctx)
-      ssl.connect
-      assert_equal OpenSSL::X509::V_OK, ssl.verify_result
-    ensure
-      ssl&.close rescue nil
-      sock&.close rescue nil
+
+      sess = nil
+      begin
+        sock = TCPSocket.new("127.0.0.1", port)
+        ssl = OpenSSL::SSL::SSLSocket.new(sock, ctx)
+        ssl.hostname = "localhost"
+        ssl.connect
+        assert_equal OpenSSL::X509::V_OK, ssl.verify_result
+        sess = ssl.session
+      ensure
+        ssl&.close rescue nil
+        sock&.close rescue nil
+      end
+
+      # untrusted peer failure on shared ctx must not leak verify_result into resumed valid session
+      bad_key = OpenSSL::PKey::RSA.new(2048)
+      bad_cert = issue_cert(OpenSSL::X509::Name.parse("/CN=Untrusted"), bad_key, 99,
+                            [["keyUsage", "keyEncipherment,digitalSignature", true]],
+                            nil, nil, not_before: Time.now, not_after: Time.now + 1800)
+      bad_ctx = OpenSSL::SSL::SSLContext.new("TLSv1_2")
+      bad_ctx.cert = bad_cert
+      bad_ctx.key = bad_key
+      bad_tcp = TCPServer.new("127.0.0.1", 0)
+      bad_thr = Thread.new do
+        raw = bad_tcp.accept
+        bad_ssl = OpenSSL::SSL::SSLSocket.new(raw, bad_ctx)
+        bad_ssl.accept rescue nil
+      ensure
+        bad_ssl&.close rescue nil
+        raw&.close rescue nil
+      end
+
+      begin
+        sock2 = TCPSocket.new("127.0.0.1", bad_tcp.addr[1])
+        ssl2 = OpenSSL::SSL::SSLSocket.new(sock2, ctx)
+        assert_raise(OpenSSL::SSL::SSLError) { ssl2.connect }
+        assert_equal OpenSSL::X509::V_ERR_DEPTH_ZERO_SELF_SIGNED_CERT, ssl2.verify_result
+      ensure
+        ssl2&.close rescue nil
+        sock2&.close rescue nil
+        bad_tcp.close rescue nil
+        bad_thr.join(5)
+      end
+
+      begin
+        sock3 = TCPSocket.new("127.0.0.1", port)
+        ssl3 = OpenSSL::SSL::SSLSocket.new(sock3, ctx)
+        ssl3.hostname = "localhost"
+        ssl3.session = sess if sess
+        ssl3.connect
+        assert ssl3.session_reused?
+        assert_equal OpenSSL::X509::V_OK, ssl3.verify_result
+      ensure
+        ssl3&.close rescue nil
+        sock3&.close rescue nil
+      end
     end
   end
 

@@ -704,7 +704,7 @@ public class SSLSocket extends RubyObject {
             switch (handshakeStatus) {
             case FINISHED:
             case NOT_HANDSHAKING:
-                if ( initialHandshake ) finishInitialHandshake();
+                finishHandshake();
                 return null; // OK
             case NEED_TASK:
                 doTasks();
@@ -775,7 +775,6 @@ public class SSLSocket extends RubyObject {
             task.run();
         }
         handshakeStatus = engine.getHandshakeStatus();
-        verifyResult = sslContext.getLastVerifyResult();
     }
 
     /**
@@ -815,14 +814,21 @@ public class SSLSocket extends RubyObject {
         return totalWritten;
     }
 
-    private void finishInitialHandshake() {
+    private void finishHandshake() {
         initialHandshake = false;
-        // sync the verify result the trust manager recorded during the handshake
-        // BCJSSE runs the trust check inline (no delegated task) so doTasks() misses
-        verifyResult = sslContext.getLastVerifyResult();
 
+        final Integer handshakeVerifyResult = sslContext.consumeVerifyResult(engine);
         final javax.net.ssl.SSLSession session = engine.getSession();
-        if (session.getValue(SESSION_SOCKET_ID) == null) {
+        if (handshakeVerifyResult != null) {
+            verifyResult = handshakeVerifyResult.intValue();
+            if (!isNullSession(session)) {
+                session.putValue(SSLContext.SESSION_VERIFY_RESULT, handshakeVerifyResult);
+            }
+        } else if (!isNullSession(session)) {
+            final Object sessionVerifyResult = session.getValue(SSLContext.SESSION_VERIFY_RESULT);
+            verifyResult = sessionVerifyResult instanceof Integer ? ((Integer) sessionVerifyResult).intValue() : X509Utils.V_OK;
+        }
+        if (!isNullSession(session) && session.getValue(SESSION_SOCKET_ID) == null) {
             session.putValue(SESSION_SOCKET_ID, getObjectId());
         }
     }
@@ -930,7 +936,7 @@ public class SSLSocket extends RubyObject {
 				result.bytesProduced() == 0 ) );
 
         if ( result.getHandshakeStatus() == SSLEngineResult.HandshakeStatus.FINISHED ) {
-            finishInitialHandshake();
+            finishHandshake();
         }
         if ( appReadData.position() == 0 &&
             result.getStatus() == SSLEngineResult.Status.OK &&

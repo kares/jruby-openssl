@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
@@ -324,8 +325,6 @@ public class SSLContext extends RubyObject {
     private int maxProtocolVersion = 0;
     private PKey t_key;
     private X509Cert t_cert;
-
-    private int verifyResult = X509Utils.V_OK; // C OpenSSL initializes to X509_V_OK
 
     // 20480 (SSL_SESSION_CACHE_MAX_SIZE_DEFAULT) in OpenSSL
     private int sessionCacheSize = 0; // leaving this to provider/engine defaults
@@ -785,12 +784,11 @@ public class SSLContext extends RubyObject {
         return protocolForClient;
     }
 
-    int getLastVerifyResult() {
-        return verifyResult;
-    }
+    static final String SESSION_VERIFY_RESULT = "verify_result";
 
-    void setLastVerifyResult(int verifyResult) {
-        this.verifyResult = verifyResult;
+    Integer consumeVerifyResult(final SSLEngine engine) {
+        final InternalContext ic = this.internalContext;
+        return ic != null && engine != null ? ic.consumeVerifyResult(engine) : null;
     }
 
     private static CipherListCache cipherListCache = new CipherListCache(null, null, null, 0);
@@ -1235,6 +1233,17 @@ public class SSLContext extends RubyObject {
 
         private final javax.net.ssl.SSLContext sslContext;
 
+        // bridges TrustManager -> SSLSocket#finishHandshake (BC < 1.82 drops handshakeSession values)
+        private final Map<SSLEngine, Integer> engineVerifyResults = Collections.synchronizedMap(new WeakHashMap<>(4));
+
+        void recordVerifyResult(final SSLEngine engine, final int verifyResult) {
+            if (engine != null) engineVerifyResults.put(engine, Integer.valueOf(verifyResult));
+        }
+
+        Integer consumeVerifyResult(final SSLEngine engine) {
+            return engineVerifyResults.remove(engine);
+        }
+
         // part of ssl_verify_cert_chain
         StoreContext createStoreContext(final String purpose) {
             if ( store == null ) return null;
@@ -1249,10 +1258,6 @@ public class SSLContext extends RubyObject {
             storeContext.getParam().inherit(store.getParam());
             if ( verifyDepth >= 0 ) storeContext.setDepth(verifyDepth);
             return storeContext;
-        }
-
-        void setLastVerifyResult(int lastVerifyResult) {
-            SSLContext.this.setLastVerifyResult(lastVerifyResult);
         }
 
     }
@@ -1432,32 +1437,32 @@ public class SSLContext extends RubyObject {
 
         @Override
         public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-            verifyCertChain("ssl_client", chain);
+            verifyCertChain("ssl_client", chain, null);
         }
 
         @Override
         public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-            verifyCertChain("ssl_server", chain);
+            verifyCertChain("ssl_server", chain, null);
         }
 
         @Override
         public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket) throws CertificateException {
-            verifyCertChain("ssl_client", chain);
+            verifyCertChain("ssl_client", chain, null);
         }
 
         @Override
         public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket) throws CertificateException {
-            verifyCertChain("ssl_server", chain);
+            verifyCertChain("ssl_server", chain, null);
         }
 
         @Override
         public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine) throws CertificateException {
-            verifyCertChain("ssl_client", chain);
+            verifyCertChain("ssl_client", chain, engine);
         }
 
         @Override
         public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine) throws CertificateException {
-            verifyCertChain("ssl_server", chain);
+            verifyCertChain("ssl_server", chain, engine);
         }
 
         @Override
@@ -1469,7 +1474,8 @@ public class SSLContext extends RubyObject {
         // c: ssl_verify_cert_chain
         // OpenSSL always runs verification to populate verify_result (accessible via SSL_get_verify_result) and
         // only aborts handshake when VERIFY_PEER is set; VERIFY_NONE still records the error (for after connect)
-        private void verifyCertChain(final String purpose, final X509Certificate[] chain) throws CertificateException {
+        private void verifyCertChain(final String purpose, final X509Certificate[] chain,
+                                     final SSLEngine engine) throws CertificateException {
             final int verifyMode = internalContext.verifyMode;
             final boolean verifyPeer = (verifyMode & SSL.VERIFY_PEER) != 0;
             if ( chain != null && chain.length > 0 ) {
@@ -1480,7 +1486,7 @@ public class SSLContext extends RubyObject {
                 }
                 storeContext.setCertificate(chain[0]);
                 storeContext.setChain(chain);
-                verifyCertChain(storeContext, verifyPeer);
+                verifyCertChain(storeContext, verifyPeer, engine);
             } else {
                 if ( "ssl_client".equals(purpose) && verifyPeer
                         && (verifyMode & SSL.VERIFY_FAIL_IF_NO_PEER_CERT) != 0 ) {
@@ -1489,7 +1495,8 @@ public class SSLContext extends RubyObject {
             }
         }
 
-        private void verifyCertChain(final StoreContext storeContext, final boolean raiseOnFailure) throws CertificateException {
+        private void verifyCertChain(final StoreContext storeContext, final boolean raiseOnFailure,
+                                     final SSLEngine engine) throws CertificateException {
             final int ok;
             try {
                 ok = storeContext.verifyCertificate();
@@ -1497,18 +1504,19 @@ public class SSLContext extends RubyObject {
             catch (Exception e) {
                 int error = storeContext.getError();
                 if ( error == X509Utils.V_OK ) error = X509Utils.V_ERR_CERT_REJECTED;
-                internalContext.setLastVerifyResult(error);
                 if ( raiseOnFailure ) {
                     throw new VerifyCertificateException(error, e);
                 }
+                internalContext.recordVerifyResult(engine, error);
                 LOG.debugStack("verifyCertChain (failure retained in verify_result)", e);
                 return;
             }
 
-            internalContext.setLastVerifyResult(storeContext.getError());
+            final int error = storeContext.getError();
             if ( ok == 0 && raiseOnFailure ) {
-                throw new VerifyCertificateException(storeContext.getError(), null);
+                throw new VerifyCertificateException(error, null);
             }
+            internalContext.recordVerifyResult(engine, error);
         }
     }
 

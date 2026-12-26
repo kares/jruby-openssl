@@ -41,6 +41,7 @@ import org.joda.time.format.DateTimeFormatter;
 import org.jruby.RubyFile;
 import org.jruby.RubyIO;
 import org.jruby.RubyString;
+import org.jruby.java.proxies.ArrayJavaProxy;
 import org.jruby.runtime.ThreadContext;
 import org.jruby.runtime.builtin.IRubyObject;
 import org.jruby.util.ByteList;
@@ -78,7 +79,9 @@ abstract class StringHelper {
         return readInput(context, OpenSSL.to_der_if_possible(context, arg));
     }
 
+    // MRI: ossl_obj2bio
     static RubyString readInput(final ThreadContext context, final IRubyObject arg) {
+        if ( arg instanceof RubyString ) return (RubyString) arg;
         if ( arg instanceof RubyIO ) {
             final IRubyObject result;
             if ( arg instanceof RubyFile ) {
@@ -90,7 +93,10 @@ abstract class StringHelper {
             if ( result instanceof RubyString ) return (RubyString) result;
             throw context.runtime.newArgumentError("IO `" + arg.inspect() + "' contained no data");
         }
-        return arg.asString();
+        if ( arg instanceof ArrayJavaProxy && ((ArrayJavaProxy) arg).getObject() instanceof byte[] ) {
+            return RubyString.newString(context.runtime, (byte[]) ((ArrayJavaProxy) arg).getObject());
+        }
+        return arg.convertToString();
     }
 
     static final char[] S20 = new char[] {

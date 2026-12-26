@@ -1060,4 +1060,165 @@ EOF
     assert_match(/Not After : Bad time value/, text)
     assert_match(/Public Key Algorithm: NULL/, text)
   end
+
+  def test_load_and_new_invalid_inputs
+    assert_raise(TypeError) { OpenSSL::X509::Certificate.load(1) }
+    assert_raise(TypeError) { OpenSSL::X509::Certificate.load(nil) }
+    assert_raise(OpenSSL::X509::CertificateError) { OpenSSL::X509::Certificate.load('') }
+
+    assert_raise(TypeError) { OpenSSL::X509::Certificate.new(1) }
+    assert_raise(TypeError) { OpenSSL::X509::Certificate.new(nil) }
+    assert_raise(OpenSSL::X509::CertificateError) { OpenSSL::X509::Certificate.new('') }
+
+    cert_path = File.expand_path('ca.crt', File.dirname(__FILE__))
+    pem = File.read(cert_path)
+    to_str_obj = Object.new
+    to_str_obj.define_singleton_method(:to_str) { pem }
+
+    loaded_from_to_str = OpenSSL::X509::Certificate.load(to_str_obj)
+    assert_equal 1, loaded_from_to_str.size
+    assert_equal OpenSSL::X509::Certificate.new(to_str_obj).to_der, loaded_from_to_str.first.to_der
+
+    loaded_from_file = File.open(cert_path, 'rb') { |f| OpenSSL::X509::Certificate.load(f) }
+    assert_equal 1, loaded_from_file.size
+    assert_equal loaded_from_to_str.first.to_der, loaded_from_file.first.to_der
+
+    frozen = OpenSSL::X509::Certificate.new.freeze
+    assert_raise(FrozenError) { frozen.send(:initialize) }
+  end
+
+  def test_initialize_copy_invalid_type
+    cert = OpenSSL::X509::Certificate.new(File.read(File.expand_path('ca.crt', File.dirname(__FILE__))))
+    assert_raise(TypeError) { cert.send(:initialize_copy, 'nope') }
+    assert_raise(TypeError) { cert.send(:initialize_copy, 1) }
+
+    other = OpenSSL::X509::Certificate.new(File.read(File.expand_path('rsa.crt', File.dirname(__FILE__))))
+    assert_raise(FrozenError) { cert.dup.freeze.send(:initialize_copy, other) }
+  end
+
+  def test_version_validation
+    cert = OpenSSL::X509::Certificate.new
+    assert_raise(OpenSSL::X509::CertificateError) { cert.version = -1 }
+    assert_raise(TypeError) { cert.version = nil }
+    assert_raise(TypeError) { cert.version = '2' }
+    assert_raise(RangeError) { cert.version = 2**100 }
+
+    cert.version = 2.5
+    assert_equal 2, cert.version
+
+    to_int_obj = Object.new
+    to_int_obj.define_singleton_method(:to_int) { 1 }
+    cert.version = to_int_obj
+    assert_equal 1, cert.version
+  end
+
+  def test_serial_validation
+    cert = OpenSSL::X509::Certificate.new
+    assert_raise(TypeError) { cert.serial = nil }
+    assert_raise(TypeError) { cert.serial = '5' }
+    assert_raise(TypeError) { cert.serial = 5.0 }
+    assert_raise(TypeError) { cert.serial = Object.new }
+
+    cert.serial = 0
+    assert_equal 0, cert.serial
+
+    cert.serial = OpenSSL::BN.new(42)
+    assert_equal 42, cert.serial
+  end
+
+  def test_subject_and_issuer_validation_and_copy
+    cert = OpenSSL::X509::Certificate.new
+    assert_raise(TypeError) { cert.subject = 1 }
+    assert_raise(TypeError) { cert.subject = nil }
+    assert_raise(TypeError) { cert.issuer = 1 }
+    assert_raise(TypeError) { cert.issuer = nil }
+
+    name = OpenSSL::X509::Name.parse('/CN=orig')
+    cert.subject = name
+    cert.issuer = name
+    name.add_entry('O', 'mutated')
+
+    assert_equal '/CN=orig', cert.subject.to_s
+    assert_equal '/CN=orig', cert.issuer.to_s
+  end
+
+  def test_not_before_and_not_after_validation
+    key = OpenSSL::PKey::RSA.new(TEST_KEY_RSA2048)
+    ca = OpenSSL::X509::Name.parse('/CN=TimeTest')
+    cert = issue_cert(ca, key, 1, [], nil, nil)
+
+    assert_raise(TypeError) { cert.not_before = nil }
+    assert_raise(ArgumentError) { cert.not_before = 'bad' }
+    assert_raise(TypeError) { cert.not_after = nil }
+    assert_raise(ArgumentError) { cert.not_after = 'bad' }
+
+    # failed setters must not corrupt signed certificate state
+    assert_equal true, cert.verify(key)
+  end
+
+  def test_verify_check_private_key_and_sign_validation
+    key = OpenSSL::PKey::RSA.new(TEST_KEY_RSA2048)
+    other_key = OpenSSL::PKey::RSA.generate(2048)
+    empty_cert = OpenSSL::X509::Certificate.new
+
+    assert_raise(TypeError) { empty_cert.verify(1) }
+    assert_raise(TypeError) { empty_cert.verify(nil) }
+    assert_raise(OpenSSL::X509::CertificateError) { empty_cert.verify(key) }
+
+    assert_raise(TypeError) { empty_cert.check_private_key(1) }
+    assert_raise(TypeError) { empty_cert.check_private_key(nil) }
+    assert_raise(ArgumentError) { empty_cert.check_private_key(key.public_key) }
+    assert_equal false, empty_cert.check_private_key(key)
+
+    empty_cert.public_key = key.public_key
+    assert_equal true, empty_cert.check_private_key(key)
+    assert_equal false, empty_cert.check_private_key(other_key)
+    assert_raise(ArgumentError) { empty_cert.check_private_key(key.public_key) }
+
+    empty_cert.subject = empty_cert.issuer = OpenSSL::X509::Name.parse('/CN=SignTest')
+    empty_cert.not_before = Time.now - 60
+    empty_cert.not_after = Time.now + 3600
+    assert_raise(ArgumentError) { empty_cert.sign(key.public_key, 'SHA256') }
+    assert_raise(TypeError) { empty_cert.sign(1, 'SHA256') }
+    assert_raise(TypeError) { empty_cert.sign(key, 1) }
+
+    empty_cert.sign(key, 'SHA256')
+    assert_equal true, empty_cert.verify(key)
+    assert_equal false, empty_cert.verify(OpenSSL::PKey::RSA.new)
+    assert_raise(TypeError) { empty_cert.verify(1) }
+  end
+
+  def test_extensions_validation_and_copy
+    cert = OpenSSL::X509::Certificate.new
+    ext = OpenSSL::X509::Extension.new('basicConstraints', 'CA:FALSE')
+    cert.add_extension(ext)
+
+    assert_raise(TypeError) { cert.extensions = 1 }
+    assert_raise(TypeError) { cert.extensions = nil }
+    assert_raise(TypeError) { cert.extensions = [ext, 1] }
+    assert_raise(TypeError) { cert.add_extension(1) }
+    assert_raise(TypeError) { cert.add_extension(nil) }
+    assert_raise(OpenSSL::X509::CertificateError) { cert.add_extension(OpenSSL::X509::Extension.allocate) }
+
+    # failed extensions= type check must not clear existing extensions
+    assert_equal 1, cert.extensions.size
+
+    ext.value = 'CA:TRUE'
+    assert_equal 'CA:FALSE', cert.extensions.first.value
+
+    assert_raise(OpenSSL::X509::CertificateError) { cert.extensions = [OpenSSL::X509::Extension.allocate] }
+  end
+
+  def test_allocate_and_empty_cert_safety
+    key = OpenSSL::PKey::RSA.new(TEST_KEY_RSA2048)
+    alloc = OpenSSL::X509::Certificate.allocate
+
+    assert_equal OpenSSL::X509::Name.new, alloc.subject
+    assert_equal OpenSSL::X509::Name.new, alloc.issuer
+    assert_kind_of String, alloc.inspect
+    assert_kind_of String, alloc.to_text
+    assert_equal false, alloc.check_private_key(key)
+    assert_raise(OpenSSL::X509::CertificateError) { alloc.to_pem }
+    assert_raise(OpenSSL::X509::CertificateError) { OpenSSL::X509::Certificate.new.to_pem }
+  end
 end

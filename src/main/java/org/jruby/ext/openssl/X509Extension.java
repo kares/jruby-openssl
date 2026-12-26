@@ -160,11 +160,7 @@ public class X509Extension extends RubyObject {
 
     static X509Extension newExtension(final Ruby runtime, ASN1ObjectIdentifier objectId,
         final Extension extension) {
-        X509Extension ext = new X509Extension(runtime, _Extension(runtime));
-        ext.setRealObjectID(objectId);
-        ext.setRealValue(extension.getParsedValue());
-        ext.setRealCritical(extension.isCritical());
-        return ext;
+        return newExtension(runtime, objectId, extension.getExtnValue(), extension.isCritical());
     }
 
     static X509Extension copy(final Ruby runtime, final X509Extension extension) {
@@ -179,15 +175,33 @@ public class X509Extension extends RubyObject {
         return copy;
     }
 
+    static X509Extension copyExtension(final Ruby runtime, final IRubyObject obj, final RubyClass errorClass) {
+        if (!(obj instanceof X509Extension)) {
+            throw runtime.newTypeError(obj, _Extension(runtime));
+        }
+        final X509Extension ext = (X509Extension) obj;
+        if (errorClass != null && ext.getRealObjectID() == null) {
+            throw newError(runtime, errorClass, "invalid extension: missing OID");
+        }
+        return copy(runtime, ext);
+    }
+
     static RubyArray copyExtensions(final Ruby runtime, final RubyArray array) {
+        return copyExtensions(runtime, array, null);
+    }
+
+    static RubyArray copyExtensions(final Ruby runtime, final RubyArray array, final RubyClass errorClass) {
         final int length = array.size();
-        final IRubyObject[] copy = new IRubyObject[length];
+        // check element types first so TypeError takes precedence over missing OID
         for (int i = 0; i < length; i++) {
             final IRubyObject extension = array.eltInternal(i);
             if (!(extension instanceof X509Extension)) {
-                throw runtime.newTypeError(extension, X509Extension._Extension(runtime));
+                throw runtime.newTypeError(extension, _Extension(runtime));
             }
-            copy[i] = copy(runtime, (X509Extension) extension);
+        }
+        final IRubyObject[] copy = new IRubyObject[length];
+        for (int i = 0; i < length; i++) {
+            copy[i] = copyExtension(runtime, array.eltInternal(i), errorClass);
         }
         return RubyArray.newArrayNoCopy(runtime, copy);
     }

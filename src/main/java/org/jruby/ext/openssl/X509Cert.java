@@ -76,6 +76,7 @@ import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.joda.time.DateTime;
+import org.joda.time.DateTimeZone;
 import org.jruby.Ruby;
 import org.jruby.RubyArray;
 import org.jruby.RubyBoolean;
@@ -373,12 +374,16 @@ public class X509Cert extends RubyObject {
         return this;
     }
 
-    private static X509Name copyName(final Ruby runtime, final X509Name name) {
+    static X509Name copyName(final Ruby runtime, final X509Name name) {
         return name == null ? null : X509Name.newName(runtime, name.getX500Name());
     }
 
-    private static RubyTime copyTime(final Ruby runtime, final RubyTime time) {
-        return time == null ? null : RubyTime.newTime(runtime, time.getJavaDate().getTime());
+    static RubyTime copyTime(final Ruby runtime, final RubyTime time) {
+        return time == null ? null : RubyTime.newTime(runtime, time.getDateTime());
+    }
+
+    static RubyTime newUtcTime(final Ruby runtime, final long millis) {
+        return RubyTime.newTime(runtime, new DateTime(Math.floorDiv(millis, 1000L) * 1000L, DateTimeZone.UTC));
     }
 
     private static X509Certificate copyCertificate(final Ruby runtime, final X509Certificate cert) {
@@ -965,21 +970,21 @@ public class X509Cert extends RubyObject {
         return ext;
     }
 
-    private static X509Name checkName(final Ruby runtime, final IRubyObject obj) {
+    static X509Name checkName(final Ruby runtime, final IRubyObject obj) {
         if ( !(obj instanceof X509Name) ) {
             throw runtime.newTypeError(obj, X509Name._Name(runtime));
         }
         return (X509Name) obj;
     }
 
-    private static PKey checkPKey(final Ruby runtime, final IRubyObject obj) {
+    static PKey checkPKey(final Ruby runtime, final IRubyObject obj) {
         if ( !(obj instanceof PKey) ) {
             throw runtime.newTypeError(obj, PKey._PKey(runtime).getClass("PKey"));
         }
         return (PKey) obj;
     }
 
-    private static PrivateKey checkPrivateKey(final Ruby runtime, final PKey pkey) {
+    static PrivateKey checkPrivateKey(final Ruby runtime, final PKey pkey) {
         final PrivateKey privateKey = pkey.getPrivateKey();
         if ( privateKey == null ) {
             throw runtime.newArgumentError("private key is needed");
@@ -988,14 +993,7 @@ public class X509Cert extends RubyObject {
     }
 
     private static X509Extension copyExtension(final Ruby runtime, final IRubyObject obj) {
-        if ( !(obj instanceof X509Extension) ) {
-            throw runtime.newTypeError(obj, X509Extension._Extension(runtime));
-        }
-        final X509Extension ext = (X509Extension) obj;
-        if ( ext.getRealObjectID() == null ) {
-            throw newCertificateError(runtime, "invalid extension: missing OID");
-        }
-        return X509Extension.copy(runtime, ext);
+        return X509Extension.copyExtension(runtime, obj, _CertificateError(runtime));
     }
 
     private Collection<X509Extension> uniqueExtensions(final Ruby runtime) {

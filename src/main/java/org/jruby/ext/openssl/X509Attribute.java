@@ -96,12 +96,28 @@ public class X509Attribute extends RubyObject {
         return attribute;
     }
 
+    static X509Attribute copy(final Ruby runtime, final X509Attribute attribute) {
+        final X509Attribute copy = new X509Attribute(runtime, _Attribute(runtime));
+        copy.value = attribute.value == null ? null : attribute.value.dup();
+        copy.oid = attribute.oid == null ? null : attribute.oid.dup();
+        copy.objectId = attribute.objectId;
+        return copy;
+    }
+
+    boolean isInitialized() {
+        return (objectId != null || oid != null) && value instanceof ASN1.ASN1Data;
+    }
+
     private ASN1ObjectIdentifier getTypeID() {
         if ( objectId != null ) return objectId;
+        if ( oid == null ) throw newAttributeError(getRuntime(), "invalid attribute: missing OID");
         return objectId = ASN1.getObjectID(getRuntime(), oid.toString());
     }
 
     ASN1Primitive toASN1(final ThreadContext context) {
+        if ( !(value instanceof ASN1.ASN1Data) ) {
+            throw newAttributeError(context.runtime, "invalid attribute: missing value");
+        }
         ASN1EncodableVector v1 = new ASN1EncodableVector();
         v1.add( getTypeID() );
         if ( value instanceof ASN1.Constructive ) {

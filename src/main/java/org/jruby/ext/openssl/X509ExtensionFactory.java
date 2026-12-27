@@ -619,8 +619,8 @@ public class X509ExtensionFactory extends RubyObject {
         }
         final IRubyObject req = getInstanceVariable("@subject_request");
         if ( req instanceof X509Request ) {
-            final IRubyObject pkey = ((X509Request) req).public_key();
-            if ( !pkey.isNil() ) return pkey;
+            final PKey pkey = ((X509Request) req).getPublicKey();
+            if ( pkey != null ) return pkey;
         }
         throw newExtensionError(context.runtime, "no subject certificate or request");
     }

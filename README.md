@@ -31,7 +31,7 @@ For older versions of the gem compatibility wasn't reported:
 | ~>0.14.x      | 9.1.x-9.4.x  |  Java 8-21 |    1.71-1.74 |
 | ~>0.15.x      | 9.2.x-10.0.x |  Java 8-25 |    1.78-1.83 |
 | ~>0.16.x      | 9.3.x-10.1.x |  Java 8-25 |    1.83-1.86 |
-| ~>0.19.x      | 9.2.x-10.1.x |  Java 8-25 |    1.80-1.87 |
+| ~>0.19.x      | 9.2.x-10.1.x |  Java 8-25 |    1.82-1.87 |
 
 ### Bouncy Castle 1.87
 

@@ -761,5 +761,83 @@ class TestX509Extension < TestCase
     assert_raise(TypeError) { ext2.send(:initialize_copy, 'not an extension') }
   end
 
-end
+  def test_extension_factory_input_validation
+    cert = OpenSSL::X509::Certificate.new
+    req = OpenSSL::X509::Request.new
+    crl = OpenSSL::X509::CRL.new
 
+    alloc = OpenSSL::X509::ExtensionFactory.allocate
+    assert_nil alloc.issuer_certificate
+    assert_nil alloc.subject_certificate
+    assert_nil alloc.subject_request
+    assert_nil alloc.crl
+    assert_nil alloc.config
+
+    ef = OpenSSL::X509::ExtensionFactory.new(nil, nil, nil, nil)
+    assert_nil ef.issuer_certificate
+    assert_nil ef.subject_certificate
+    assert_nil ef.subject_request
+    assert_nil ef.crl
+    assert_nil ef.config
+
+    assert_raise(ArgumentError) { OpenSSL::X509::ExtensionFactory.new(nil, nil, nil, nil, nil) }
+    assert_raise(TypeError) { OpenSSL::X509::ExtensionFactory.new(1) }
+    assert_raise(TypeError) { OpenSSL::X509::ExtensionFactory.new(nil, 2) }
+    assert_raise(TypeError) { OpenSSL::X509::ExtensionFactory.new(nil, nil, 3) }
+    assert_raise(TypeError) { OpenSSL::X509::ExtensionFactory.new(nil, nil, nil, 4) }
+    assert_raise(TypeError) { OpenSSL::X509::ExtensionFactory.new(1, 2, 3, 4) }
+
+    ef = OpenSSL::X509::ExtensionFactory.new(cert, cert, req, crl)
+    assert_same cert, ef.issuer_certificate
+    assert_same cert, ef.subject_certificate
+    assert_same req, ef.subject_request
+    assert_same crl, ef.crl
+
+    assert_same cert, ef.send(:issuer_certificate=, cert)
+    assert_same cert, ef.send(:subject_certificate=, cert)
+    assert_same req, ef.send(:subject_request=, req)
+    assert_same crl, ef.send(:crl=, crl)
+
+    [nil, 1, 'str', req, crl].each do |bad|
+      assert_raise(TypeError) { ef.issuer_certificate = bad }
+      assert_raise(TypeError) { ef.subject_certificate = bad }
+    end
+    [nil, 1, 'str', cert, crl].each do |bad|
+      assert_raise(TypeError) { ef.subject_request = bad }
+    end
+    [nil, 1, 'str', cert, req].each do |bad|
+      assert_raise(TypeError) { ef.crl = bad }
+    end
+
+    frozen = OpenSSL::X509::ExtensionFactory.new.freeze
+    assert_same frozen, frozen.send(:initialize)
+    assert_same frozen, frozen.send(:initialize, nil)
+    assert_raise(FrozenError) { frozen.send(:initialize, cert) }
+    assert_raise(FrozenError) { frozen.issuer_certificate = cert }
+    assert_raise(FrozenError) { frozen.issuer_certificate = 1 }
+    assert_raise(FrozenError) { frozen.subject_certificate = cert }
+    assert_raise(FrozenError) { frozen.subject_request = req }
+    assert_raise(FrozenError) { frozen.crl = crl }
+    assert_raise(FrozenError) { frozen.config = nil }
+
+    ef2 = OpenSSL::X509::ExtensionFactory.new
+    ef2.config = OpenSSL::Config.new
+    assert_equal 'CA:FALSE', ef2.create_ext('basicConstraints', 'CA:FALSE').value
+    ef2.config = nil
+    assert_equal 'CA:FALSE', ef2.create_ext('basicConstraints', 'CA:FALSE').value
+
+    assert_raise(ArgumentError) { ef2.create_ext('basicConstraints', "CA:FALSE\0x") }
+    assert_raise(ArgumentError) { ef2.create_ext('subjectAltName', "DNS:good.example\0.evil.com") }
+
+    assert_raise(OpenSSL::X509::ExtensionError) { ef2.create_ext('subjectKeyIdentifier', 'hash') }
+    assert_raise(OpenSSL::X509::ExtensionError) { ef2.create_ext('authorityKeyIdentifier', 'keyid') }
+    assert_raise(OpenSSL::X509::ExtensionError) { ef2.create_ext('authorityKeyIdentifier', 'issuer') }
+    assert_raise(OpenSSL::X509::ExtensionError) { ef2.create_ext('issuerAltName', 'issuer:copy') }
+
+    key = OpenSSL::PKey::RSA.new(2048)
+    req.public_key = key.public_key
+    ef2.subject_request = req
+    assert_equal rsa_key_id(key.public_key), ef2.create_ext('subjectKeyIdentifier', 'hash').value
+  end
+
+end

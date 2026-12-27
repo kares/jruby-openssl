@@ -87,6 +87,10 @@ public class X509Request extends RubyObject {
         _Request.defineAnnotatedMethods(X509Request.class);
     }
 
+    static RubyClass _Request(final Ruby runtime) {
+        return (RubyClass) _X509(runtime).getConstantAt("Request");
+    }
+
     static RubyClass _RequestError(final Ruby runtime) {
         return (RubyClass) _X509(runtime).getConstantAt("RequestError");
     }

@@ -1430,12 +1430,12 @@ public class SSLContext extends RubyObject {
 
         @Override
         public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket) throws CertificateException {
-            verifyCertChain("ssl_client", chain, handshakeSession(socket));
+            verifyCertChain("ssl_client", chain, getHandshakeSession(socket));
         }
 
         @Override
         public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket) throws CertificateException {
-            verifyCertChain("ssl_server", chain, handshakeSession(socket));
+            verifyCertChain("ssl_server", chain, getHandshakeSession(socket));
         }
 
         @Override
@@ -1448,7 +1448,7 @@ public class SSLContext extends RubyObject {
             verifyCertChain("ssl_server", chain, engine != null ? engine.getHandshakeSession() : null);
         }
 
-        private static javax.net.ssl.SSLSession handshakeSession(final Socket socket) {
+        private static javax.net.ssl.SSLSession getHandshakeSession(final Socket socket) {
             return socket instanceof javax.net.ssl.SSLSocket ? ((javax.net.ssl.SSLSocket) socket).getHandshakeSession() : null;
         }
 

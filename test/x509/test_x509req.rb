@@ -311,6 +311,16 @@ class TestX509Request < TestCase
     assert_equal true, req.verify(@rsa2048)
     assert_equal @dn, req.subject
 
+    ed = OpenSSL::PKey.generate_key('ED25519')
+    ed_req = OpenSSL::X509::Request.new
+    ed_req.version = 0
+    ed_req.subject = @dn
+    ed_req.public_key = ed
+    ed_req.sign(ed, nil)
+    ed_copy = ed_req.dup
+    assert_equal true, ed_copy.verify(ed)
+    assert_equal ed_req.to_der, ed_copy.to_der
+
     if defined?(JRUBY_VERSION)
       empty = OpenSSL::X509::Request.new
       empty_copy = empty.dup
@@ -360,6 +370,10 @@ class TestX509Request < TestCase
     assert_raise(TypeError) { req.public_key = 'key' }
     assert_raise(TypeError) { req.public_key = OpenSSL::PKey::EC.generate('prime256v1').public_key }
     assert_raise(OpenSSL::X509::RequestError) { req.public_key = OpenSSL::PKey::RSA.new }
+
+    req.public_key = @rsa2048
+    assert_equal false, req.public_key.private? if defined?(JRUBY_VERSION)
+    assert_no_match(/privateExponent|Private-Key/i, req.to_text)
   end
 
   def test_attributes_validation

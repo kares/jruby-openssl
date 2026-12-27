@@ -172,7 +172,7 @@ public class X509Request extends RubyObject {
         final X509Request that = (X509Request) obj;
 
         this.subject = X509Cert.copyName(runtime, that.subject);
-        this.public_key = that.public_key == null ? null : (PKey) that.public_key.dup();
+        this.public_key = copyPublicKey(runtime, that.public_key);
         this.version = that.version;
 
         this.attributes.clear();
@@ -180,21 +180,17 @@ public class X509Request extends RubyObject {
             this.attributes.add( X509Attribute.copy(runtime, attribute) );
         }
 
-        final PKCS10Request request = that.request;
-        if ( request != null && request.isSigned() ) {
-            this.request = new PKCS10Request(request.toASN1Structure());
-        }
-        else {
-            this.request = null;
-        }
+        this.request = that.isSigned() ? new PKCS10Request(that.request.toASN1Structure()) : null;
 
         return this;
     }
 
-    private PKCS10Request requireSignedRequest(final Ruby runtime) {
-        if ( request == null || !request.isSigned() ) {
-            throw newRequestError(runtime, "illegal zero content");
-        }
+    private boolean isSigned() {
+        return request != null && request.isSigned();
+    }
+
+    private PKCS10Request requireSignedRequest(final Ruby runtime, final String message) {
+        if ( !isSigned() ) throw newRequestError(runtime, message);
         return request;
     }
 
@@ -202,7 +198,7 @@ public class X509Request extends RubyObject {
     @JRubyMethod(name = { "to_pem", "to_s" })
     public RubyString to_pem() {
         final Ruby runtime = getRuntime();
-        final PKCS10Request signed = requireSignedRequest(runtime);
+        final PKCS10Request signed = requireSignedRequest(runtime, "illegal zero content");
         StringWriter writer = new StringWriter();
         try {
             PEMInputOutput.writeX509Request(writer, signed);
@@ -225,8 +221,8 @@ public class X509Request extends RubyObject {
         }
     }
 
-    final byte[] toDER(final Ruby runtime) throws IOException {
-        return requireSignedRequest(runtime).toASN1Structure().getEncoded(ASN1Encoding.DER);
+    private byte[] toDER(final Ruby runtime) throws IOException {
+        return requireSignedRequest(runtime, "illegal zero content").toASN1Structure().getEncoded(ASN1Encoding.DER);
     }
 
     // overridden in lib/openssl/x509.rb
@@ -240,9 +236,7 @@ public class X509Request extends RubyObject {
         if (this == obj) return runtime.getTrue();
         if (obj instanceof X509Request) {
             final X509Request other = (X509Request) obj;
-            if (request == null || !request.isSigned() || other.request == null || !other.request.isSigned()) {
-                return runtime.getFalse();
-            }
+            if (!isSigned() || !other.isSigned()) return runtime.getFalse();
             boolean equal;
             try {
                 equal = Arrays.equals(toDER(runtime), other.toDER(runtime));
@@ -271,17 +265,14 @@ public class X509Request extends RubyObject {
         text.append("Certificate Request:\n");
         text.append(S20, 0, 4).append("Data:\n");
 
-        final long ver;
-        if (request != null && request.getVersion() != null) {
-            ver = request.getVersion().longValue();
-        } else {
-            ver = this.version < 0 ? 0 : this.version;
-        }
+        final long ver = Math.max(0, getVersion());
         text.append(S20, 0, 8)
                 .append("Version: ").append(ver + 1)
                 .append(" (0x").append(Long.toHexString(ver)).append(")\n");
 
-        text.append(S20, 0, 8).append("Subject: ").append(subject()).append('\n');
+        text.append(S20, 0, 8).append("Subject: ");
+        if (subject != null) text.append(subject);
+        text.append('\n');
 
         text.append(S20, 0, 8).append("Subject Public Key Info:\n");
         final PublicKey publicKey = public_key == null ? null : public_key.getPublicKey();
@@ -323,17 +314,15 @@ public class X509Request extends RubyObject {
         return newString(runtime, text);
     }
 
+    private long getVersion() {
+        final BigInteger certVersion = request == null ? null : request.getVersion();
+        return certVersion != null ? certVersion.longValue() : version;
+    }
+
     // MRI: ossl_x509req_get_version
     @JRubyMethod
     public IRubyObject version() {
-        final Ruby runtime = getRuntime();
-        if ( request != null ) {
-            BigInteger certVersion = request.getVersion();
-            if ( certVersion != null ) {
-                return runtime.newFixnum( certVersion.longValue() );
-            }
-        }
-        return runtime.newFixnum(version);
+        return getRuntime().newFixnum(getVersion());
     }
 
     // MRI: ossl_x509req_set_version
@@ -387,6 +376,12 @@ public class X509Request extends RubyObject {
         return public_key;
     }
 
+    private static PKey copyPublicKey(final Ruby runtime, final PKey key) {
+        if ( key == null ) return null;
+        final PublicKey pubKey = key.getPublicKey();
+        return pubKey == null ? null : PKey.newInstance(runtime, pubKey);
+    }
+
     // MRI: ossl_x509req_get_public_key
     @JRubyMethod
     public IRubyObject public_key() {
@@ -405,10 +400,11 @@ public class X509Request extends RubyObject {
         if ( pubKey == null ) {
             throw newRequestError(runtime, "public key missing");
         }
+        final PKey pub = PKey.newInstance(runtime, pubKey);
         if ( request != null ) {
             request.setPublicKey(pubKey);
         }
-        this.public_key = key;
+        this.public_key = pub;
         return pkey;
     }
 
@@ -483,16 +479,13 @@ public class X509Request extends RubyObject {
     public IRubyObject verify(final ThreadContext context, final IRubyObject key) {
         final Ruby runtime = context.runtime;
         final PKey pkey = X509Cert.checkPKey(runtime, key);
-
-        if ( request == null || !request.isSigned() ) {
-            throw newRequestError(runtime, "request not signed");
-        }
+        final PKCS10Request signed = requireSignedRequest(runtime, "request not signed");
 
         final PublicKey publicKey = pkey.getPublicKey();
         if ( publicKey == null ) return context.fals;
 
         try {
-            return runtime.newBoolean(request.verify(publicKey));
+            return runtime.newBoolean(signed.verify(publicKey));
         }
         catch (InvalidKeyException e) {
             LOG.debug(runtime, "verify invalid key", e);

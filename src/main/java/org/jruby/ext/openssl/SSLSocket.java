@@ -817,19 +817,13 @@ public class SSLSocket extends RubyObject {
     private void finishHandshake() {
         initialHandshake = false;
 
-        final Integer handshakeVerifyResult = sslContext.consumeVerifyResult(engine);
         final javax.net.ssl.SSLSession session = engine.getSession();
-        if (handshakeVerifyResult != null) {
-            verifyResult = handshakeVerifyResult.intValue();
-            if (!isNullSession(session)) {
-                session.putValue(SSLContext.SESSION_VERIFY_RESULT, handshakeVerifyResult);
-            }
-        } else if (!isNullSession(session)) {
+        if (!isNullSession(session)) {
             final Object sessionVerifyResult = session.getValue(SSLContext.SESSION_VERIFY_RESULT);
             verifyResult = sessionVerifyResult instanceof Integer ? ((Integer) sessionVerifyResult).intValue() : X509Utils.V_OK;
-        }
-        if (!isNullSession(session) && session.getValue(SESSION_SOCKET_ID) == null) {
-            session.putValue(SESSION_SOCKET_ID, getObjectId());
+            if (session.getValue(SESSION_SOCKET_ID) == null) {
+                session.putValue(SESSION_SOCKET_ID, getObjectId());
+            }
         }
     }
 

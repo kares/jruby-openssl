@@ -29,8 +29,15 @@ package org.jruby.ext.openssl.x509store;
 
 import java.io.IOException;
 import java.security.GeneralSecurityException;
+import java.security.Provider;
 import java.security.PublicKey;
+import java.security.Security;
 import java.security.cert.CRLReason;
+import java.security.cert.CertPathValidator;
+import java.security.cert.CertPathValidatorException;
+import java.security.cert.CertificateFactory;
+import java.security.cert.PKIXParameters;
+import java.security.cert.TrustAnchor;
 import java.security.cert.X509CRL;
 import java.security.cert.X509CRLEntry;
 import java.security.cert.X509Certificate;
@@ -38,6 +45,7 @@ import java.security.cert.X509Extension;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedList;
@@ -126,8 +134,17 @@ public class StoreContext {
 
     private StoreContext parent; // NOTE: not implemented - dummy null for now
 
+    private boolean checkAuthLevel; // c: param->auth_level > 0 (set for TLS peers only)
+
     public Store getStore() {
         return store;
+    }
+
+    /**
+     * c: X509_VERIFY_PARAM_set_auth_level (with ssl_verify_cert_chain using SSL_get_security_level)
+     */
+    public void setCheckAuthLevel(boolean checkAuthLevel) {
+        this.checkAuthLevel = checkAuthLevel;
     }
 
     /**
@@ -721,7 +738,7 @@ public class StoreContext {
          */
         if ((ok = build_chain()) == 0 ||
             (ok = check_chain_extensions()) == 0 ||
-            //(ok = check_auth_level(ctx)) == 0 ||
+            (ok = check_auth_level()) == 0 ||
             //(ok = check_id()) == 0 ||
             true);
         if (ok == 0 || (ok = checkRevocation.call(this)) == 0)
@@ -1416,6 +1433,38 @@ public class StoreContext {
         }
 
         return verify_cb_cert(x, depth, V_ERR_INVALID_PURPOSE);
+    }
+
+    /*
+     * x509_vfy.c: static int check_auth_level(X509_STORE_CTX *ctx)
+     *
+     * NOTE: JDK's jdk.certpath.disabledAlgorithms (as enforced by SUN's PKIX) stands for the security level,
+     * BC-FIPS's PKIX does not read it and FIPS approved-only mode has its own limits
+     */
+    private int check_auth_level() throws Exception {
+        if (!checkAuthLevel || SecurityHelper.isFipsVariant()) return 1;
+        final Provider sun = Security.getProvider("SUN");
+        if (sun == null) return 1;
+
+        final int num = chain.size();
+        // a directly trusted (self-signed) leaf is its own anchor
+        final List<X509AuxCertificate> path = num > 1 ? chain.subList(0, num - 1) : chain;
+        final PKIXParameters params = new PKIXParameters(Collections.singleton(new TrustAnchor(chain.get(num - 1), null)));
+        params.setRevocationEnabled(false);
+        if ((getParam().flags & V_FLAG_USE_CHECK_TIME) != 0) params.setDate(getParam().checkTime);
+        try {
+            CertPathValidator.getInstance("PKIX", sun).validate(CertificateFactory.getInstance("X.509", sun).generateCertPath(path), params);
+        }
+        catch (CertPathValidatorException e) {
+            // anything but the algorithm check is up to our own verification
+            if (e.getReason() != CertPathValidatorException.BasicReason.ALGORITHM_CONSTRAINED) return 1;
+            final int depth = Math.max(e.getIndex(), 0);
+            // NOTE: only the message tells a weak key from a weak signature algorithm
+            final boolean weakKey = String.valueOf(e.getMessage()).contains("keysize");
+            final int err = weakKey ? (depth == 0 ? V_ERR_EE_KEY_TOO_SMALL : V_ERR_CA_KEY_TOO_SMALL) : V_ERR_CA_MD_TOO_WEAK;
+            return verify_cb_cert(null, depth, err);
+        }
+        return 1;
     }
 
     /*

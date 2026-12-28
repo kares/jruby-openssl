@@ -817,6 +817,41 @@ class TestSSL < TestCase
     end
   end
 
+  def test_verify_result_with_weak_server_certificate
+    omit_on_fips # no MD5 signatures nor RSA-512 keys
+
+    weak_ca_key = OpenSSL::PKey::RSA.new(512)
+    ca_exts = [ ["basicConstraints", "CA:TRUE", true], ["keyUsage", "cRLSign,keyCertSign", true] ]
+    weak_ca = issue_cert(OpenSSL::X509::Name.parse("/CN=Weak CA"), weak_ca_key, 5, ca_exts, @ca_cert, @ca_key)
+    {
+      OpenSSL::X509::V_ERR_CA_MD_TOO_WEAK => [ issue_cert(@svr, @svr_key, 6, [], @ca_cert, @ca_key, digest: 'md5') ],
+      OpenSSL::X509::V_ERR_CA_KEY_TOO_SMALL => [ issue_cert(@svr, @svr_key, 7, [], weak_ca, weak_ca_key), weak_ca ]
+    }.each do |error, (cert, *chain)|
+      ctx_proc = proc { |sctx| sctx.cert = cert; sctx.extra_chain_cert = chain }
+      start_server0(PORT, OpenSSL::SSL::VERIFY_NONE, true, ctx_proc: ctx_proc) do |_server, port|
+        [ OpenSSL::SSL::VERIFY_PEER, OpenSSL::SSL::VERIFY_NONE ].each do |verify_mode|
+          ctx = OpenSSL::SSL::SSLContext.new
+          ctx.verify_mode = verify_mode
+          ctx.cert_store = OpenSSL::X509::Store.new
+          ctx.cert_store.add_cert(@ca_cert)
+          begin
+            sock = TCPSocket.new("127.0.0.1", port)
+            ssl = OpenSSL::SSL::SSLSocket.new(sock, ctx)
+            if verify_mode == OpenSSL::SSL::VERIFY_PEER
+              assert_raise(OpenSSL::SSL::SSLError) { ssl.connect }
+            else
+              ssl.connect
+            end
+            assert_equal error, ssl.verify_result, "verify_mode: #{verify_mode}"
+          ensure
+            ssl&.close rescue nil
+            sock&.close rescue nil
+          end
+        end
+      end
+    end
+  end
+
   # Ported from CRuby's test_verify_hostname_failure_error_code.
   # CRuby invokes verify_callback with V_ERR_HOSTNAME_MISMATCH because the
   # hostname check runs inside OpenSSL's verify callback during handshake.

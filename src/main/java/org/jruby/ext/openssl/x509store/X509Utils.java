@@ -208,6 +208,12 @@ public abstract class X509Utils {
                 return("Email address mismatch");
             case V_ERR_IP_ADDRESS_MISMATCH:
                 return("IP address mismatch");
+            case V_ERR_EE_KEY_TOO_SMALL:
+                return("EE certificate key too weak");
+            case V_ERR_CA_KEY_TOO_SMALL:
+                return("CA certificate key too weak");
+            case V_ERR_CA_MD_TOO_WEAK:
+                return("CA signature digest algorithm too weak");
         default:
                 return "error number " + error;
         }
@@ -451,9 +457,9 @@ public abstract class X509Utils {
     // ...
 
     /* security level errors */
-    //public static final int	V_ERR_EE_KEY_TOO_SMALL = 66;
-    //public static final int	V_ERR_CA_KEY_TOO_SMALL = 67;
-    //public static final int	V_ERR_CA_MD_TOO_WEAK = 68;
+    public static final int	V_ERR_EE_KEY_TOO_SMALL = 66;
+    public static final int	V_ERR_CA_KEY_TOO_SMALL = 67;
+    public static final int	V_ERR_CA_MD_TOO_WEAK = 68;
     /* Caller error */
     public static final int	V_ERR_INVALID_CALL = 69;
     /* Issuer lookup error */

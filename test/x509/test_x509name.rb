@@ -442,6 +442,212 @@ class TestX509Name < TestCase
     assert_equal name.to_s, name2.to_s
   end
 
+  def test_initialize_input_validation
+    str_like = Class.new do
+      def initialize(s); @s = s; end
+      def to_str; @s; end
+      def to_s; "wrong-to-s"; end
+    end
+    ary_like = Class.new do
+      def initialize(a); @a = a; end
+      def to_ary; @a; end
+    end
+
+    assert_raise(ArgumentError) { OpenSSL::X509::Name.new(1, 2, 3) }
+    assert_raise(TypeError) { OpenSSL::X509::Name.new(1) }
+    assert_raise(TypeError) { OpenSSL::X509::Name.new(nil) }
+
+    der = OpenSSL::X509::Name.new([["CN", "test"]]).to_der
+    assert_equal "/CN=test", OpenSSL::X509::Name.new(str_like.new(der)).to_s
+
+    assert_equal "/CN=from-ary", OpenSSL::X509::Name.new(ary_like.new([["CN", "from-ary"]])).to_s
+    assert_raise(TypeError) { OpenSSL::X509::Name.new(["not-an-array"]) }
+    assert_raise(TypeError) { OpenSSL::X509::Name.new([ary_like.new(["CN", "a"])]) }
+    assert_raise(TypeError) { OpenSSL::X509::Name.new([[]]) }
+    assert_raise(TypeError) { OpenSSL::X509::Name.new([["CN"]]) }
+
+    name = OpenSSL::X509::Name.new([[str_like.new("CN"), str_like.new("foo")]])
+    assert_equal "/CN=foo", name.to_s
+
+    assert_raise(NoMethodError) { OpenSSL::X509::Name.new([["CN", "a"]], Object.new) }
+
+    custom_tmpl = Class.new(Hash) do
+      def [](_key); OpenSSL::ASN1::PRINTABLESTRING; end
+    end.new
+    name = OpenSSL::X509::Name.new([["CN", "foo"]], custom_tmpl)
+    assert_equal [["CN", "foo", OpenSSL::ASN1::PRINTABLESTRING]], name.to_a
+  end
+
+  def test_initialize_malformed_der
+    assert_equal [], OpenSSL::X509::Name.new(OpenSSL::ASN1::Sequence.new([]).to_der).to_a
+    assert_equal [], OpenSSL::X509::Name.new(OpenSSL::ASN1::Sequence.new([OpenSSL::ASN1::Set.new([])]).to_der).to_a
+
+    [
+      "",
+      "garbage",
+      OpenSSL::ASN1::Integer.new(1).to_der,
+      OpenSSL::ASN1::Sequence.new([OpenSSL::ASN1::Integer.new(1)]).to_der,
+      OpenSSL::ASN1::Sequence.new([
+        OpenSSL::ASN1::Sequence.new([OpenSSL::ASN1::ObjectId.new("CN"), OpenSSL::ASN1::UTF8String.new("a")])
+      ]).to_der,
+      OpenSSL::ASN1::Sequence.new([
+        OpenSSL::ASN1::Set.new([OpenSSL::ASN1::Sequence.new([OpenSSL::ASN1::ObjectId.new("CN")])])
+      ]).to_der,
+      OpenSSL::ASN1::Sequence.new([
+        OpenSSL::ASN1::Set.new([
+          OpenSSL::ASN1::Sequence.new([
+            OpenSSL::ASN1::ObjectId.new("CN"), OpenSSL::ASN1::UTF8String.new("a"), OpenSSL::ASN1::UTF8String.new("b")
+          ])
+        ])
+      ]).to_der,
+      OpenSSL::ASN1::Sequence.new([
+        OpenSSL::ASN1::Set.new([
+          OpenSSL::ASN1::Sequence.new([OpenSSL::ASN1::Integer.new(1), OpenSSL::ASN1::UTF8String.new("a")])
+        ])
+      ]).to_der,
+      OpenSSL::ASN1::Sequence.new([
+        OpenSSL::ASN1::Set.new([
+          OpenSSL::ASN1::Sequence.new([OpenSSL::ASN1::ObjectId.new("CN"), OpenSSL::ASN1::Integer.new(1)])
+        ])
+      ]).to_der,
+    ].each do |bad_der|
+      assert_raise(OpenSSL::X509::NameError) { OpenSSL::X509::Name.new(bad_der) }
+    end
+  end
+
+  def test_add_entry_input_validation
+    str_like = Class.new do
+      def initialize(s); @s = s; end
+      def to_str; @s; end
+      def to_s; "wrong-to-s"; end
+    end
+    int_like = Class.new do
+      def initialize(n); @n = n; end
+      def to_int; @n; end
+      def to_i; 999; end
+    end
+
+    name = OpenSSL::X509::Name.new
+    assert_raise(ArgumentError) { name.add_entry }
+    assert_raise(ArgumentError) { name.add_entry("CN") }
+    assert_raise(ArgumentError) { name.add_entry("CN", "a", 12, 0) }
+    assert_raise(ArgumentError) { name.add_entry("CN", "a", type: 19) }
+    assert_raise(ArgumentError) { name.add_entry("CN", "a", unknown: 1) }
+
+    assert_raise(TypeError) { name.add_entry(:CN, "foo") }
+    assert_raise(TypeError) { name.add_entry(123, "foo") }
+    assert_raise(TypeError) { name.add_entry(nil, "foo") }
+    assert_raise(TypeError) { name.add_entry("CN", 123) }
+    assert_raise(TypeError) { name.add_entry("CN", nil) }
+    assert_raise(TypeError) { name.add_entry("CN", :sym) }
+    assert_raise(TypeError) { name.add_entry("CN", "foo", "19") }
+    assert_raise(TypeError) { name.add_entry("CN", "foo", loc: "0") }
+    assert_raise(TypeError) { name.add_entry("CN", "foo", loc: nil) }
+    assert_raise(TypeError) { name.add_entry("CN", "foo", set: nil) }
+
+    [2**31, -2**31 - 1, 2**32, 2**64].each do |bad_int|
+      assert_raise(RangeError) { name.add_entry("CN", "foo", bad_int) }
+      assert_raise(RangeError) { name.add_entry("CN", "foo", loc: bad_int) }
+      assert_raise(RangeError) { name.add_entry("CN", "foo", set: bad_int) }
+    end
+
+    [-1, 0, OpenSSL::ASN1::BOOLEAN, OpenSSL::ASN1::INTEGER, OpenSSL::ASN1::NULL, OpenSSL::ASN1::ISO64STRING].each do |bad_type|
+      assert_raise(OpenSSL::X509::NameError) { name.add_entry("CN", "foo", bad_type) }
+    end
+
+    name.add_entry(str_like.new("C"), str_like.new("US"))
+    name.add_entry("CN", "foo", int_like.new(OpenSSL::ASN1::PRINTABLESTRING), loc: int_like.new(-1), set: int_like.new(0))
+    assert_equal [["C", "US", OpenSSL::ASN1::PRINTABLESTRING], ["CN", "foo", OpenSSL::ASN1::PRINTABLESTRING]], name.to_a
+
+    # loc clamping and boundary set values match OpenSSL X509_NAME_add_entry
+    n2 = OpenSSL::X509::Name.new([["CN", "a"]])
+    n2.add_entry("O", "b", loc: 100)
+    assert_equal "/CN=a/O=b", n2.to_s
+    n2.add_entry("OU", "c", loc: -5)
+    assert_equal "/CN=a/O=b/OU=c", n2.to_s
+
+    n3 = OpenSSL::X509::Name.new([["CN", "a"]])
+    n3.add_entry("O", "b", loc: 0, set: -1)
+    assert_equal "CN=a,O=b", n3.to_s(OpenSSL::X509::Name::RFC2253)
+
+    n4 = OpenSSL::X509::Name.new([["CN", "a"]])
+    n4.add_entry("O", "b", loc: -1, set: 1)
+    assert_equal "O=b,CN=a", n4.to_s(OpenSSL::X509::Name::RFC2253)
+  end
+
+  def test_to_s_flags_and_compat
+    int_like = Class.new do
+      def initialize(n); @n = n; end
+      def to_int; @n; end
+    end
+
+    name = OpenSSL::X509::Name.new([["C", "US"], ["O", "Org"], ["CN", "test"]])
+    assert_equal "/C=US/O=Org/CN=test", name.to_s
+    assert_equal "/C=US/O=Org/CN=test", name.to_s(nil)
+    assert_equal "C=US, O=Org, CN=test", name.to_s(OpenSSL::X509::Name::COMPAT)
+    assert_equal Encoding::ASCII_8BIT, name.to_s(OpenSSL::X509::Name::COMPAT).encoding
+    assert_equal "C=US, O=Org, CN=test", name.to_s(int_like.new(OpenSSL::X509::Name::COMPAT))
+    assert_equal "CN=test,O=Org,C=US", name.to_s(OpenSSL::X509::Name::RFC2253)
+    assert_equal "CN=test,O=Org,C=US", name.to_s(2**32 + OpenSSL::X509::Name::RFC2253)
+    assert_equal "CN=test,O=Org,C=US", name.to_s(2**63 + OpenSSL::X509::Name::RFC2253)
+    assert_equal "C = US, O = Org, CN = test", name.to_s(OpenSSL::X509::Name::ONELINE)
+
+    empty = OpenSSL::X509::Name.new
+    assert_equal "", empty.to_s
+    assert_equal "", empty.to_s(OpenSSL::X509::Name::COMPAT)
+    assert_equal "", empty.to_s(OpenSSL::X509::Name::RFC2253)
+    assert_equal "", empty.to_s(OpenSSL::X509::Name::ONELINE)
+
+    assert_raise(ArgumentError) { name.to_s(0, 1) }
+    assert_raise(TypeError) { name.to_s("0") }
+    assert_raise(OpenSSL::X509::NameError) { name.to_s(1) }
+    assert_raise(OpenSSL::X509::NameError) { name.to_s(-1) }
+    assert_raise(OpenSSL::X509::NameError) { name.to_s(2**32) }
+    assert_raise(OpenSSL::X509::NameError) { name.to_s(2**63) }
+    assert_raise(RangeError) { name.to_s(2**64) }
+    assert_raise(RangeError) { name.to_s(-2**63 - 1) }
+    assert_raise(RangeError) { name.to_s(Float::INFINITY) }
+  end
+
+  def test_cmp_normalized
+    a = OpenSSL::X509::Name.new([["CN", "a"]])
+    a_upper = OpenSSL::X509::Name.new([["CN", "A"]])
+    b = OpenSSL::X509::Name.new([["CN", "b"]])
+    z = OpenSSL::X509::Name.new([["CN", "z"]])
+    aa = OpenSSL::X509::Name.new([["CN", "aa"]])
+
+    assert_equal 0, a <=> a_upper
+    assert_equal 0, a.cmp(a_upper)
+    assert_equal(-1, a <=> z)
+    assert_equal 1, z <=> a
+    assert_equal(-1, a <=> b)
+    assert_equal 1, b <=> a
+    assert_equal(-1, b <=> aa)
+    assert_equal 1, aa <=> b
+    assert_nil a <=> "not-a-name"
+    assert_nil a.cmp(nil)
+  end
+
+  def test_initialize_copy_validation
+    name = OpenSSL::X509::Name.new([["CN", "orig"]])
+    assert_raise(TypeError) { OpenSSL::X509::Name.new.send(:initialize_copy, "not-a-name") }
+
+    frozen = OpenSSL::X509::Name.new([["CN", "frozen"]]).freeze
+    assert_raise(FrozenError) { frozen.send(:initialize_copy, name) }
+    assert_raise(FrozenError) { frozen.send(:initialize_copy, frozen) }
+
+    sub_class = Class.new(OpenSSL::X509::Name)
+    sub = sub_class.new([["CN", "sub"]])
+    copy = OpenSSL::X509::Name.new
+    copy.send(:initialize_copy, sub)
+    assert_equal sub.to_der, copy.to_der
+
+    duped = name.dup
+    duped.add_entry("O", "Added")
+    assert_equal "/CN=orig", name.to_s
+    assert_equal "/CN=orig/O=Added", duped.to_s
+  end
+
   private
 
   def print_asn_strings(obj, depth = 0)

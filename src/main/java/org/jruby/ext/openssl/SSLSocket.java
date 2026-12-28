@@ -197,6 +197,7 @@ public class SSLSocket extends RubyObject {
     private volatile SSLEngineResult.Status status;
 
     int verifyResult = X509Utils.V_OK;
+    private boolean peerVerified; // trust manager ran during the initial handshake
 
     // client requested SNI host name, captured during server handshake
     private volatile String requestedServerName;
@@ -251,6 +252,7 @@ public class SSLSocket extends RubyObject {
     }
 
     private static final String SESSION_SOCKET_ID = "socket_id";
+    private static final String SESSION_VERIFY_RESULT = "verify_result";
 
     SSLEngine ossl_ssl_setup(final ThreadContext context, final boolean server) {
         SSLEngine engine = this.engine;
@@ -262,6 +264,7 @@ public class SSLSocket extends RubyObject {
         String peerHost = hostname == null ? null : hostname.toString();
         final int peerPort = socketChannelImpl().getRemotePort();
         engine = sslContext.createSSLEngine(peerHost, peerPort);
+        sslContext.takeLastVerifyResult(); // NOTE: drop one no socket took (e.g. after a failure on this thread)
 
         final javax.net.ssl.SSLSession session = engine.getSession();
         netReadData = ByteBuffer.allocate(session.getPacketBufferSize());
@@ -775,7 +778,21 @@ public class SSLSocket extends RubyObject {
             task.run();
         }
         handshakeStatus = engine.getHandshakeStatus();
-        verifyResult = sslContext.getLastVerifyResult();
+        syncVerifyResult();
+    }
+
+    private SSLEngineResult unwrapAndSyncVerifyResult() throws SSLException {
+        try {
+            return engine.unwrap(netReadData, appReadData);
+        } finally { // BCJSSE runs trust check inline (no delegated doTasks())
+            syncVerifyResult();
+        }
+    }
+
+    // trust manager's result; if it ran on this thread (for this socket's handshake)
+    private void syncVerifyResult() {
+        final Integer result = sslContext.takeLastVerifyResult();
+        if (result != null) { verifyResult = result; peerVerified = true; }
     }
 
     /**
@@ -817,14 +834,29 @@ public class SSLSocket extends RubyObject {
 
     private void finishInitialHandshake() {
         initialHandshake = false;
-        // sync the verify result the trust manager recorded during the handshake
-        // BCJSSE runs the trust check inline (no delegated task) so doTasks() misses
-        verifyResult = sslContext.getLastVerifyResult();
 
         final javax.net.ssl.SSLSession session = engine.getSession();
         if (session.getValue(SESSION_SOCKET_ID) == null) {
             session.putValue(SESSION_SOCKET_ID, getObjectId());
         }
+        // c: SSL_SESSION keeps the verify_result, a resumed session does not verify the peer again
+        if (peerVerified) session.putValue(SESSION_VERIFY_RESULT, verifyResult);
+        else verifyResult = resumedVerifyResult(session);
+    }
+
+    private int resumedVerifyResult(final javax.net.ssl.SSLSession session) {
+        final Object result = session.getValue(SESSION_VERIFY_RESULT);
+        if (result != null) return (Integer) result;
+        try {
+            session.getPeerCertificates();
+        } catch (SSLPeerUnverifiedException e) {
+            return X509Utils.V_OK; // peer sent no certificate
+        }
+
+        // NOTE: fail closed when session lost its result, only a VERIFY_PEER context caches verified sessions
+        final IRubyObject verifyMode = verify_mode(getRuntime().getCurrentContext());
+        final boolean verifyPeer = !verifyMode.isNil() && (RubyNumeric.fix2int(verifyMode) & SSL.VERIFY_PEER) != 0;
+        return verifyPeer ? X509Utils.V_OK : X509Utils.V_ERR_UNSPECIFIED;
     }
 
     // fires renegotiation_cb on server-side handshake start (initial + renegotiation)
@@ -919,7 +951,7 @@ public class SSLSocket extends RubyObject {
         boolean unwrapped = false;
         try {
             do {
-                result = engine.unwrap(netReadData, appReadData);
+                result = unwrapAndSyncVerifyResult();
                 if ( result.getStatus() == SSLEngineResult.Status.BUFFER_OVERFLOW ) {
                     // record produced more data - grow and retry, otherwise full appReadData
                     // would make read() return 0 with buffered net data -> busy-loop
@@ -937,7 +969,7 @@ public class SSLSocket extends RubyObject {
             if ( appReadData.position() == 0 &&
                 result.getStatus() == SSLEngineResult.Status.OK &&
                 netReadData.hasRemaining() ) {
-                result = engine.unwrap(netReadData, appReadData);
+                result = unwrapAndSyncVerifyResult();
             }
             unwrapped = true;
         }

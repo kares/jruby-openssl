@@ -1248,6 +1248,7 @@ public class SSLContext extends RubyObject {
             if ( purpose != null ) storeContext.setDefault(purpose);
             storeContext.getParam().inherit(store.getParam());
             if ( verifyDepth >= 0 ) storeContext.setDepth(verifyDepth);
+            storeContext.setCheckAuthLevel(true);
             return storeContext;
         }
 

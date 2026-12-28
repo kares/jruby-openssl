@@ -413,6 +413,180 @@ EOF
     assert_match(/CRL entry extensions:\s+(X509v3 )?CRL Reason Code:\s+Key Compromise/, text)
   end
 
+  def test_initialize_input_validation
+    assert_raises(TypeError) { OpenSSL::X509::CRL.new(1) }
+    assert_raises(TypeError) { OpenSSL::X509::CRL.new(nil) }
+    assert_raises(ArgumentError) { OpenSSL::X509::CRL.new(1, 2) }
+    assert_raises(OpenSSL::X509::CRLError) { OpenSSL::X509::CRL.new("garbage") }
+    assert_raises(FrozenError) { OpenSSL::X509::CRL.new.freeze.send(:initialize) }
+
+    bad_der = Object.new
+    def bad_der.to_der; 123; end
+    assert_raises(TypeError) { OpenSSL::X509::CRL.new(bad_der) }
+
+    crl_path = File.expand_path('../revoked.crl', __FILE__)
+    crl_data = File.binread(crl_path)
+
+    to_str = Object.new
+    to_str.define_singleton_method(:to_str) { crl_data }
+    assert_equal OpenSSL::X509::CRL.new(crl_data), OpenSSL::X509::CRL.new(to_str)
+
+    File.open(crl_path, 'rb') do |f|
+      assert_equal OpenSSL::X509::CRL.new(crl_data), OpenSSL::X509::CRL.new(f)
+    end
+  end
+
+  def test_initialize_copy
+    key = OpenSSL::PKey::RSA.new TEST_KEY_RSA2048
+    crl = OpenSSL::X509::CRL.new
+    crl.version = 1
+    crl.issuer = OpenSSL::X509::Name.parse('/CN=CA')
+    crl.last_update = Time.utc(2025, 1, 1)
+    crl.next_update = Time.utc(2025, 2, 1)
+    rev = OpenSSL::X509::Revoked.new
+    rev.serial = 42
+    rev.time = Time.utc(2025, 1, 1)
+    crl.add_revoked(rev)
+    crl.add_extension(OpenSSL::X509::Extension.new('crlNumber', OpenSSL::ASN1::Integer.new(1).to_der))
+    crl.sign(key, 'SHA256')
+
+    duped = crl.dup
+    assert_equal crl, duped
+    assert duped.verify(key)
+
+    duped.version = 2
+    duped.issuer = OpenSSL::X509::Name.parse('/CN=Other')
+    rev2 = OpenSSL::X509::Revoked.new
+    rev2.serial = 99
+    rev2.time = Time.utc(2025, 1, 2)
+    duped.add_revoked(rev2)
+    duped.add_extension(OpenSSL::X509::Extension.new('crlNumber', OpenSSL::ASN1::Integer.new(2).to_der))
+
+    assert_equal 1, crl.version
+    assert_equal '/CN=CA', crl.issuer.to_s
+    assert_equal 1, crl.revoked.size
+    assert_equal 1, crl.extensions.size
+    assert crl.verify(key)
+
+    assert_raises(TypeError) { crl.send(:initialize_copy, 1) }
+    assert_raises(FrozenError) { crl.freeze.send(:initialize_copy, OpenSSL::X509::CRL.new) }
+  end
+
+  def test_version_issuer_and_time_validation
+    crl = OpenSSL::X509::CRL.new
+
+    assert_equal 1.5, crl.send(:version=, 1.5)
+    assert_equal 1, crl.version
+    assert_raises(RangeError) { crl.version = 2**100 }
+
+    name = OpenSSL::X509::Name.parse('/CN=orig')
+    assert_same name, crl.send(:issuer=, name)
+    name.add_entry('O', 'mutated')
+    assert_equal '/CN=orig', crl.issuer.to_s
+    assert_raises(TypeError) { crl.issuer = 1 }
+
+    assert_equal 100, crl.send(:last_update=, 100)
+    assert_equal 200, crl.send(:next_update=, 200)
+    assert_raises(TypeError) { crl.last_update = Object.new }
+    assert_raises(TypeError) { crl.next_update = Object.new }
+  end
+
+  def test_revoked_and_extensions_validation
+    crl = OpenSSL::X509::CRL.new
+
+    assert_raises(TypeError) { crl.add_revoked(1) }
+    assert_raises(OpenSSL::X509::RevokedError) { crl.add_revoked(OpenSSL::X509::Revoked.allocate) }
+    assert_raises(TypeError) { crl.revoked = [OpenSSL::X509::Revoked.new, Object.new] }
+    assert_raises(OpenSSL::X509::RevokedError) { crl.revoked = [OpenSSL::X509::Revoked.new] }
+
+    rev = OpenSSL::X509::Revoked.new
+    rev.serial = 7
+    rev.time = Time.utc(2025, 1, 1)
+    crl.add_revoked(rev)
+    crl.revoked.first.serial = 999
+    assert_equal 7, crl.revoked.first.serial.to_i
+
+    ext = OpenSSL::X509::Extension.new('crlNumber', OpenSSL::ASN1::Integer.new(1).to_der)
+    crl.add_extension(ext)
+    crl.extensions.first.oid = 'keyUsage'
+    assert_equal 'crlNumber', crl.extensions.first.oid
+
+    assert_raises(TypeError) { crl.add_extension(1) }
+    assert_raises(OpenSSL::X509::CRLError) { crl.add_extension(OpenSSL::X509::Extension.allocate) }
+    assert_raises(TypeError) { crl.extensions = [OpenSSL::X509::Extension.allocate, Object.new] }
+    assert_raises(OpenSSL::X509::CRLError) { crl.extensions = [OpenSSL::X509::Extension.allocate] }
+  end
+
+  def test_sign_and_verify_validation
+    key = OpenSSL::PKey::RSA.new TEST_KEY_RSA2048
+    crl = OpenSSL::X509::CRL.new
+
+    assert_raises(TypeError) { crl.sign(1, 'SHA256') }
+    assert_raises(TypeError) { crl.sign(nil, 'SHA256') }
+    assert_raises(ArgumentError) { crl.sign(key.public_key, 'SHA256') }
+    assert_raises(TypeError) { crl.sign(key, 1) }
+    assert_raises(TypeError) { crl.sign(key, :SHA256) }
+
+    assert_raises(TypeError) { crl.verify(1) }
+    assert_raises(TypeError) { crl.verify(nil) }
+    assert_raises(OpenSSL::X509::CRLError) { crl.verify(key) }
+
+    crl.issuer = OpenSSL::X509::Name.parse('/CN=CA')
+    crl.last_update = Time.utc(2025, 1, 1)
+    crl.sign(key, 'SHA256')
+    assert_equal 'sha256WithRSAEncryption', crl.signature_algorithm
+    assert_raises(TypeError) { crl.verify(1) }
+    assert_raises(TypeError) { crl.verify(nil) }
+    assert_equal true, crl.verify(key)
+    assert_equal true, crl.verify(key.public_key)
+    assert_equal false, crl.verify(OpenSSL::PKey::RSA.new)
+
+    crl.version = 2
+    assert_raises(TypeError) { crl.verify(1) }
+    assert_equal false, crl.verify(key)
+
+    crl.sign(key, 'SHA512')
+    assert_equal 'sha512WithRSAEncryption', crl.signature_algorithm
+    assert_equal true, crl.verify(key)
+  end
+
+  def test_allocate_safety
+    alloc = OpenSSL::X509::CRL.allocate
+    assert_equal 0, alloc.version
+    assert_equal OpenSSL::X509::Name.new, alloc.issuer
+    assert_nil alloc.last_update
+    assert_nil alloc.next_update
+    assert_equal [], alloc.revoked
+    assert_equal [], alloc.extensions
+    assert_equal 'NULL', alloc.signature_algorithm
+    assert_match(/Certificate Revocation List \(CRL\):/, alloc.to_text)
+    assert_raises(OpenSSL::X509::CRLError) { alloc.to_der }
+    assert_raises(OpenSSL::X509::CRLError) { alloc.to_pem }
+
+    key = OpenSSL::PKey::RSA.new TEST_KEY_RSA2048
+    alloc.issuer = OpenSSL::X509::Name.parse('/CN=Alloc')
+    alloc.last_update = Time.utc(2025, 1, 1)
+    alloc.sign(key, 'SHA256')
+    assert alloc.verify(key)
+  end
+
+  def test_resign_preserves_octet_string_extension
+    key = OpenSSL::PKey::RSA.new TEST_KEY_RSA2048
+    crl = OpenSSL::X509::CRL.new
+    crl.version = 1
+    crl.issuer = OpenSSL::X509::Name.parse('/CN=CA')
+    crl.last_update = Time.utc(2025, 1, 1)
+    ski_der = OpenSSL::ASN1::OctetString.new("\x01\x02\x03\x04").to_der
+    crl.add_extension(OpenSSL::X509::Extension.new('subjectKeyIdentifier', ski_der))
+    crl.sign(key, 'SHA256')
+
+    reloaded = OpenSSL::X509::CRL.new(crl.to_der)
+    assert_equal ski_der, reloaded.extensions.first.value_der
+    reloaded.sign(key, 'SHA256')
+    resigned = OpenSSL::X509::CRL.new(reloaded.to_der)
+    assert_equal ski_der, resigned.extensions.first.value_der
+  end
+
   private
 
   def get_subject_key_id(cert)

@@ -30,8 +30,12 @@ package org.jruby.ext.openssl;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.StringWriter;
-import java.util.ArrayList;
+import java.math.BigInteger;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.security.GeneralSecurityException;
 import java.security.PrivateKey;
@@ -40,8 +44,6 @@ import java.security.PublicKey;
 import java.security.cert.CRLException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509CRLEntry;
-import java.util.Arrays;
-import java.util.Comparator;
 
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1EncodableVector;
@@ -62,6 +64,7 @@ import org.bouncycastle.asn1.x509.Time;
 import org.bouncycastle.cert.X509CRLHolder;
 import org.bouncycastle.cert.X509v2CRLBuilder;
 import org.bouncycastle.operator.ContentSigner;
+import org.bouncycastle.operator.OperatorCreationException;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.bouncycastle.util.Strings;
 
@@ -70,7 +73,7 @@ import org.joda.time.DateTimeZone;
 import org.jruby.Ruby;
 import org.jruby.RubyArray;
 import org.jruby.RubyClass;
-import org.jruby.RubyInteger;
+import org.jruby.RubyFixnum;
 import org.jruby.RubyModule;
 import org.jruby.RubyNumeric;
 import org.jruby.RubyObject;
@@ -80,13 +83,11 @@ import org.jruby.anno.JRubyMethod;
 import org.jruby.exceptions.RaiseException;
 import org.jruby.ext.openssl.log.Logger;
 import org.jruby.ext.openssl.shim.ASN1Shim;
-import org.jruby.ext.openssl.util.RubySupport;
 import org.jruby.ext.openssl.x509store.PEMInputOutput;
 import org.jruby.runtime.Arity;
 import org.jruby.runtime.Block;
 import org.jruby.runtime.ThreadContext;
 import org.jruby.runtime.Visibility;
-import org.jruby.runtime.builtin.Variable;
 import org.jruby.runtime.builtin.IRubyObject;
 import org.jruby.util.ByteList;
 
@@ -111,8 +112,8 @@ public class X509CRL extends RubyObject {
         CRL.defineAnnotatedMethods(X509CRL.class);
     }
 
-    private RubyInteger version;
-    private IRubyObject issuer;
+    private long version;
+    private X509Name issuer;
     private RubyTime last_update;
     private RubyTime next_update;
     private RubyArray revoked;
@@ -197,59 +198,57 @@ public class X509CRL extends RubyObject {
         return originalCRL(allowNull);
     }
 
-    private static final boolean avoidJavaSecurity = false; // true NOT SUPPORTED
-
     private static java.security.cert.X509CRL generateCRL(final byte[] bytes, final int offset, final int length)
         throws GeneralSecurityException {
         CertificateFactory factory = SecurityHelper.getCertificateFactory("X.509");
         return (java.security.cert.X509CRL) factory.generateCRL(new ByteArrayInputStream(bytes, offset, length));
     }
 
-    private static X509CRLHolder parseCRLHolder(final byte[] bytes, final int offset, final int length)
-        throws IOException {
-        return new X509CRLHolder(new ByteArrayInputStream(bytes, offset, length));
-    }
-
+    // MRI: ossl_x509crl_initialize
     @JRubyMethod(name = "initialize", rest = true, visibility = Visibility.PRIVATE)
     public IRubyObject initialize(final ThreadContext context, final IRubyObject[] args, final Block block) {
         final Ruby runtime = context.runtime;
+        checkFrozen();
 
-        this.extensions = runtime.newArray(8);
+        if ( Arity.checkArgumentCount(runtime, args, 0, 1) == 0 ) {
+            if ( this.extensions == null ) this.extensions = runtime.newArray(8);
+            return this;
+        }
 
-        if ( Arity.checkArgumentCount(runtime, args, 0, 1) == 0 ) return this;
-
-        final ByteList strList = to_der_if_possible(context, args[0]).asString().getByteList();
+        final ByteList strList = StringHelper.readPossibleDERInput(context, args[0]).getByteList();
         final byte[] bytes = strList.unsafeBytes();
         final int offset = strList.getBegin(); final int length = strList.getRealSize();
+        final java.security.cert.X509CRL parsed;
         try {
-            if ( avoidJavaSecurity ) {
-                this.crlHolder = parseCRLHolder(bytes, offset, length);
-            }
-            else {
-                this.crl = generateCRL(bytes, offset, length);
-            }
-        } catch (GeneralSecurityException|IOException e) {
+            parsed = generateCRL(bytes, offset, length);
+        } catch (GeneralSecurityException e) {
             LOG.debugStack(runtime, null, e);
             throw newCRLError(runtime, e);
         }
 
-        if (this.crl == null) {
+        if ( parsed == null ) {
             throw newCRLError(runtime, ""); // MRI: "header too long" for OpenSSL::X509::CRL.new('')
         }
 
-        set_last_update( context, RubyTime.newTime(runtime, crl.getThisUpdate().getTime()) );
-        final java.util.Date nextUpdate = crl.getNextUpdate();
-        if ( nextUpdate != null ) {
-            set_next_update( context, RubyTime.newTime(runtime, nextUpdate.getTime()) );
-        }
-        set_issuer( X509Name.newName(runtime, crl.getIssuerX500Principal()) );
+        this.crl = parsed;
+        this.crlHolder = null;
+        this.crlValue = null;
+        this.signature_algorithm = null;
 
-        final int version = crl.getVersion();
-        this.version = runtime.newFixnum( version > 0 ? version - 1 : 2 );
+        final java.util.Date thisUpdate = parsed.getThisUpdate();
+        this.last_update = thisUpdate != null ? X509Cert.newUtcTime(runtime, thisUpdate.getTime()) : null;
+        final java.util.Date nextUpdate = parsed.getNextUpdate();
+        this.next_update = nextUpdate != null ? X509Cert.newUtcTime(runtime, nextUpdate.getTime()) : null;
+        this.issuer = X509Name.newName(runtime, parsed.getIssuerX500Principal());
 
-        extractExtensions(context);
+        final int ver = parsed.getVersion();
+        this.version = ver > 0 ? ver - 1 : 2;
 
-        Set<? extends X509CRLEntry> revokedCRLs = crl.getRevokedCertificates();
+        this.extensions = runtime.newArray(8);
+        extractExtensions(context, parsed);
+
+        this.revoked = null;
+        Set<? extends X509CRLEntry> revokedCRLs = parsed.getRevokedCertificates();
         if ( revokedCRLs != null && ! revokedCRLs.isEmpty() ) {
             final X509CRLEntry[] revokedSorted = revokedCRLs.toArray(new X509CRLEntry[revokedCRLs.size()]);
             Arrays.sort(revokedSorted, 0, revokedSorted.length, Comparator.comparing(X509CRLEntry::getRevocationDate));
@@ -262,13 +261,7 @@ public class X509CRL extends RubyObject {
         return this;
     }
 
-    private void extractExtensions(final ThreadContext context) {
-        if (crlHolder != null) {
-            extractExtensions(context, crlHolder);
-            return;
-        }
-
-        final java.security.cert.X509CRL crl = originalCRL();
+    private void extractExtensions(final ThreadContext context, final java.security.cert.X509CRL crl) {
         try { // CertificateList contains TBSCertList with [0] EXPLICIT extensions last
             final ASN1Sequence certList = ASN1Sequence.getInstance(
                     new ASN1InputStream(crl.getEncoded()).readObject());
@@ -284,22 +277,6 @@ public class X509CRL extends RubyObject {
         }
 
         extractExtensionsCRL(context, crl); // fallback
-    }
-
-    @SuppressWarnings("unchecked")
-    private void extractExtensions(final ThreadContext context, final X509CRLHolder crl) {
-        if (crl.getExtensions() != null) {
-            for (ASN1ObjectIdentifier oid : crl.getExtensions().getExtensionOIDs()) {
-                addExtension(context, oid, crl);
-            }
-        }
-    }
-
-    private void addExtension(final ThreadContext context,
-        final ASN1ObjectIdentifier extOID, final X509CRLHolder crl) {
-        final Extension ext = crl.getExtension(extOID);
-        final IRubyObject extension = newExtension(context.runtime, extOID, ext);
-        this.extensions.append(extension);
     }
 
     private void addExtension(final ThreadContext context,
@@ -335,13 +312,34 @@ public class X509CRL extends RubyObject {
         catch (IOException e) { throw newCRLError(context.runtime, e); }
     }
 
+    // MRI: ossl_x509crl_copy
     @Override
     @JRubyMethod(visibility = Visibility.PRIVATE)
     public IRubyObject initialize_copy(final IRubyObject obj) {
+        checkFrozen();
         if ( this == obj ) return this;
-        return super.initialize_copy(obj);
+        final Ruby runtime = getRuntime();
+        if ( !(obj instanceof X509CRL) ) {
+            throw runtime.newTypeError(obj, _CRL(runtime));
+        }
+        super.initialize_copy(obj);
+
+        final X509CRL other = (X509CRL) obj;
+        this.version = other.version;
+        this.issuer = X509Cert.copyName(runtime, other.issuer);
+        this.last_update = X509Cert.copyTime(runtime, other.last_update);
+        this.next_update = X509Cert.copyTime(runtime, other.next_update);
+        this.revoked = other.revoked == null ? null : X509Revoked.copyRevoked(runtime, other.revoked);
+        this.extensions = other.extensions == null ? null : X509Extension.copyExtensions(runtime, other.extensions, _CRLError(runtime));
+        this.signature_algorithm = other.signature_algorithm == null ? null : other.signature_algorithm.dup();
+        this.changed = other.changed;
+        this.crl = other.crl;
+        this.crlHolder = other.crlHolder;
+        this.crlValue = other.crlValue;
+        return this;
     }
 
+    // MRI: ossl_x509crl_to_pem
     @JRubyMethod(name = {"to_pem", "to_s"})
     public IRubyObject to_pem(final ThreadContext context) {
         StringWriter writer = new StringWriter();
@@ -354,6 +352,7 @@ public class X509CRL extends RubyObject {
         }
     }
 
+    // MRI: ossl_x509crl_to_der
     @JRubyMethod
     public IRubyObject to_der(final ThreadContext context) {
         try {
@@ -364,6 +363,7 @@ public class X509CRL extends RubyObject {
         }
     }
 
+    // MRI: ossl_x509crl_to_text
     @JRubyMethod
     @SuppressWarnings("unchecked")
     public IRubyObject to_text(final ThreadContext context) {
@@ -372,9 +372,8 @@ public class X509CRL extends RubyObject {
         final StringBuilder text = new StringBuilder(160);
 
         text.append("Certificate Revocation List (CRL):\n");
-        final int version = this.version == null ? 0 : RubyNumeric.fix2int(this.version);
-        text.append(S16,0,8).append("Version ").append( version + 1 ).
-             append(" (0x").append( Integer.toString( version, 16 ) ).append(")\n");
+        text.append(S16,0,8).append("Version ").append( this.version + 1 ).
+             append(" (0x").append( Long.toHexString(this.version) ).append(")\n");
         text.append(S16,0,4).append("Signature Algorithm: ").append( signature_algorithm() ).append('\n');
         text.append(S16,0,8).append("Issuer: ").append( issuer() ).append('\n');
         text.append(S16,0,8).append("Last Update: ");
@@ -396,15 +395,17 @@ public class X509CRL extends RubyObject {
             text.append("\nRevoked Certificates:\n");
             for ( int i = 0; i < revoked.size(); i++ ) {
                 final X509Revoked rev = (X509Revoked) revoked.entry(i);
-                final String serial = rev.getSerial().toString(16);
+                final BigInteger serialInt = rev.getSerial();
+                final String serial = serialInt.abs().toString(16).toUpperCase(Locale.ROOT);
                 text.append(S16,0,4).append("Serial Number: ");
-                if ( serial.length() % 2 == 0 ) text.append(serial).append('\n');
-                else text.append('0').append(serial).append('\n');
+                if ( serialInt.signum() < 0 ) text.append('-');
+                if ( serial.length() % 2 != 0 ) text.append('0');
+                text.append(serial).append('\n');
                 text.append(S16,0,8).append("Revocation Date: ");
                 appendGMTDateTime( text, rev.getTime() ).append('\n');
                 if ( rev.hasExtensions() ) {
                     text.append(S16,0,8).append("CRL entry extensions:\n");
-                    extensions_to_text(context, (List) rev.extensions(context), text, 12);
+                    extensions_to_text(context, (List) rev.getExtensions(), text, 12);
                 }
             }
         }
@@ -436,7 +437,7 @@ public class X509CRL extends RubyObject {
         for ( int i = 0; i < exts.size(); i++ ) {
             final X509Extension ext = exts.get(i);
             final ASN1ObjectIdentifier oid = ext.getRealObjectID();
-            String no = ASN1.o2a(context.runtime, oid, true);
+            String no = oid == null ? "UNDEF" : ASN1.o2a(context.runtime, oid, true);
             if (no == null) { // MRI here just appends the OID string
                 no = ASN1.oid2Sym(context.runtime, oid, true);
                 if (no == null) no = oid.toString();
@@ -455,29 +456,26 @@ public class X509CRL extends RubyObject {
     @JRubyMethod
     @SuppressWarnings("unchecked")
     public IRubyObject inspect() {
-        return ObjectSupport.inspect(this, (List) getInstanceVariableList());
+        return ObjectSupport.inspect(this, Collections.EMPTY_LIST);
     }
 
-    @Override // FAKE'em to include "instance" variables in inspect
-    public List<Variable<IRubyObject>> getInstanceVariableList() {
-        final ArrayList<Variable<IRubyObject>> list = new ArrayList<Variable<IRubyObject>>(6);
-        return list;
-    }
-
+    // MRI: ossl_x509crl_get_version
     @JRubyMethod
     public IRubyObject version() {
-        return version == null ? version = getRuntime().newFixnum(0) : version;
+        return RubyFixnum.newFixnum(getRuntime(), version);
     }
 
+    // MRI: ossl_x509crl_set_version
     @JRubyMethod(name="version=")
-    public IRubyObject set_version(IRubyObject version) {
-        final Ruby runtime = getRuntime();
-        final RubyInteger value = version.convertToInteger("to_int");
-        if (value.getBigIntegerValue().signum() < 0) throw newCRLError(runtime, "version must be >= 0!");
-        if ( ! value.equals(this.version) ) this.changed = true;
-        return this.version = value;
+    public IRubyObject set_version(final IRubyObject version) {
+        final long ver = RubyNumeric.num2long(version);
+        if ( ver < 0 ) throw newCRLError(getRuntime(), "version must be >= 0!");
+        if ( ver != this.version ) this.changed = true;
+        this.version = ver;
+        return version;
     }
 
+    // MRI: ossl_x509crl_get_signature_algorithm
     @JRubyMethod
     public IRubyObject signature_algorithm() {
         return signature_algorithm == null ?
@@ -495,32 +493,29 @@ public class X509CRL extends RubyObject {
 
         ASN1ObjectIdentifier algId =
             crlHolder.toASN1Structure().getSignatureAlgorithm().getAlgorithm();
-        //ASN1ObjectIdentifier algId = ASN1.toObjectID( getCRL().getSigAlgOID(), true );
-        String algName;
-        if ( algId != null ) {
-            algName = ASN1.o2a(runtime, algId, true);
-        }
-        else algName = null;
-        //else {
-        //    algName = getCRL().getSigAlgName();
-        //    algId = ASN1.toObjectID( algName, true );
-        //    if ( algId != null ) {
-        //        algName = ASN1.o2a(runtime, algId, true);
-        //    }
-        //}
+        final String algName = algId != null ? ASN1.o2a(runtime, algId, true) : null;
         return algName == null ? def : algName;
     }
 
-    @JRubyMethod
-    public IRubyObject issuer() {
-        return this.issuer == null ? this.issuer = X509Name.newName(getRuntime()) : this.issuer;
+    private X509Name getIssuer() {
+        if ( this.issuer == null ) this.issuer = X509Name.newName(getRuntime());
+        return this.issuer;
     }
 
+    // MRI: ossl_x509crl_get_issuer
+    @JRubyMethod
+    public IRubyObject issuer() {
+        return getIssuer();
+    }
+
+    // MRI: ossl_x509crl_set_issuer
     @JRubyMethod(name="issuer=")
     public IRubyObject set_issuer(final IRubyObject issuer) {
-        if (!(issuer instanceof X509Name)) throw getRuntime().newTypeError(issuer, X509Name._Name(getRuntime()));
-        if ( ! issuer.equals(this.issuer) ) this.changed = true;
-        return this.issuer = issuer;
+        final Ruby runtime = getRuntime();
+        final X509Name name = X509Cert.checkName(runtime, issuer);
+        if ( ! name.equals(this.issuer) ) this.changed = true;
+        this.issuer = X509Cert.copyName(runtime, name);
+        return issuer;
     }
 
     DateTime getLastUpdate() {
@@ -528,16 +523,18 @@ public class X509CRL extends RubyObject {
         return last_update.getDateTime();
     }
 
+    // MRI: ossl_x509crl_get_last_update
     @JRubyMethod
     public IRubyObject last_update() {
         return last_update == null ? getRuntime().getNil() : last_update;
     }
 
+    // MRI: ossl_x509crl_set_last_update
     @JRubyMethod(name="last_update=")
     public IRubyObject set_last_update(final ThreadContext context, IRubyObject val) {
-        final RubyTime value = X509Cert.toUtcTime(context, val);
+        this.last_update = X509Cert.toUtcTime(context, val);
         this.changed = true;
-        return this.last_update = value;
+        return val;
     }
 
     DateTime getNextUpdate() {
@@ -545,27 +542,31 @@ public class X509CRL extends RubyObject {
         return next_update.getDateTime();
     }
 
+    // MRI: ossl_x509crl_get_next_update
     @JRubyMethod
     public IRubyObject next_update() {
         return next_update == null ? getRuntime().getNil() : next_update;
     }
 
+    // MRI: ossl_x509crl_set_next_update
     @JRubyMethod(name="next_update=")
     public IRubyObject set_next_update(final ThreadContext context, IRubyObject val) {
-        final RubyTime value = X509Cert.toUtcTime(context, val);
+        this.next_update = X509Cert.toUtcTime(context, val);
         this.changed = true;
-        return this.next_update = value;
+        return val;
     }
 
+    // MRI: ossl_x509crl_get_revoked
     @JRubyMethod
     public RubyArray revoked(ThreadContext context) {
-        return revoked == null ? context.runtime.newEmptyArray() : RubySupport.copyArray(context.runtime, revoked);
+        return revoked == null ? context.runtime.newEmptyArray() : X509Revoked.copyRevoked(context.runtime, revoked);
     }
 
     private RubyArray revokedInternal() {
         return revoked == null ? revoked = getRuntime().newArray(4) : revoked;
     }
 
+    // MRI: ossl_x509crl_set_revoked
     @JRubyMethod(name="revoked=")
     public IRubyObject set_revoked(final IRubyObject revoked) {
         if (!(revoked instanceof RubyArray)) throw getRuntime().newTypeError(revoked, getRuntime().getArray());
@@ -574,48 +575,54 @@ public class X509CRL extends RubyObject {
         return revoked;
     }
 
+    // MRI: ossl_x509crl_add_revoked
     @JRubyMethod
     public IRubyObject add_revoked(final ThreadContext context, IRubyObject val) {
-        final X509Revoked revoked = X509Revoked.asRevoked(context.runtime, val);
-        if (revoked.getTime() == null) throw X509Revoked.newRevokedError(context.runtime, "revocation time not set");
-        revokedInternal().append(X509Revoked.copy(context.runtime, revoked));
+        final Ruby runtime = context.runtime;
+        final X509Revoked revoked = X509Revoked.asRevoked(runtime, val);
+        revokedInternal().append(X509Revoked.copy(runtime, revoked));
         this.changed = true;
         return val;
     }
 
+    // MRI: ossl_x509crl_get_extensions
     @JRubyMethod
     public RubyArray extensions(ThreadContext context) {
-        return extensions == null ? context.runtime.newEmptyArray() : RubySupport.copyArray(context.runtime, extensions);
+        return extensions == null ? context.runtime.newEmptyArray() : X509Extension.copyExtensions(context.runtime, extensions);
     }
 
     private RubyArray extensionsInternal() {
         return extensions == null ? extensions = getRuntime().newArray(4) : extensions;
     }
 
-    @SuppressWarnings("unchecked")
+    // MRI: ossl_x509crl_set_extensions
     @JRubyMethod(name="extensions=")
     public IRubyObject set_extensions(final IRubyObject extensions) {
-        if (!(extensions instanceof RubyArray)) throw getRuntime().newTypeError(extensions, getRuntime().getArray());
-        this.extensions = X509Extension.copyExtensions(getRuntime(), (RubyArray) extensions);
+        final Ruby runtime = getRuntime();
+        if (!(extensions instanceof RubyArray)) throw runtime.newTypeError(extensions, runtime.getArray());
+        this.extensions = X509Extension.copyExtensions(runtime, (RubyArray) extensions, _CRLError(runtime));
         this.changed = true;
         return extensions;
     }
 
+    // MRI: ossl_x509crl_add_extension
     @JRubyMethod
     public IRubyObject add_extension(final IRubyObject extension) {
-        if (!(extension instanceof X509Extension)) throw getRuntime().newTypeError(
-                extension, X509Extension._Extension(getRuntime()));
-        extensionsInternal().append(X509Extension.copy(getRuntime(), (X509Extension) extension));
+        final Ruby runtime = getRuntime();
+        extensionsInternal().append(X509Extension.copyExtension(runtime, extension, _CRLError(runtime)));
         this.changed = true;
         return extension;
     }
 
+    // MRI: ossl_x509crl_sign
     @JRubyMethod
     public IRubyObject sign(final ThreadContext context, final IRubyObject key, IRubyObject digest) {
         final Ruby runtime = context.runtime;
-        final String signatureAlgorithm = getSignatureAlgorithm(runtime, (PKey) key, digest);
+        final PKey pkey = X509Cert.checkPKey(runtime, key);
+        final PrivateKey privateKey = X509Cert.checkPrivateKey(runtime, pkey);
+        final String signatureAlgorithm = getSignatureAlgorithm(runtime, pkey, digest);
 
-        final X500Name issuerName = ((X509Name) issuer()).getX500Name();
+        final X500Name issuerName = getIssuer().getX500Name();
         final DateTime lastUpdate = getLastUpdate();
         if (lastUpdate == null) return this;
         final X509v2CRLBuilder generator = new X509v2CRLBuilder(issuerName, lastUpdate.toDate());
@@ -630,69 +637,58 @@ public class X509CRL extends RubyObject {
 
                 final Extensions revExts;
                 if ( rev.hasExtensions() ) {
-                    final RubyArray exts = rev.extensions(context);
+                    final RubyArray exts = rev.getExtensions();
                     final ASN1Encodable[] array = new ASN1Encodable[ exts.size() ];
-                    for ( int j = 0; j < exts.size(); j++ ) {
-                        final X509Extension ext = (X509Extension) exts.entry(j);
-                        try { array[j] = ext.toASN1Sequence(); }
-                        catch (IOException e) { throw newCRLError(runtime, e); }
+                    try {
+                        for ( int j = 0; j < exts.size(); j++ ) {
+                            final X509Extension ext = (X509Extension) exts.entry(j);
+                            array[j] = ext.toASN1Sequence();
+                        }
+                        revExts = Extensions.getInstance( new DERSequence(array) );
                     }
-                    revExts = Extensions.getInstance( new DERSequence(array) );
+                    catch (IOException | IllegalArgumentException e) { throw newCRLError(runtime, e); }
                 }
                 else {
                     revExts = null;
                 }
 
-                generator.addCRLEntry(rev.getSerial().getValue(), revTime.withZone(DateTimeZone.UTC).toDate(), revExts);
+                generator.addCRLEntry(rev.getSerial(), revTime.withZone(DateTimeZone.UTC).toDate(), revExts);
             }
         }
 
-        try {
-            for ( int i = 0; i < extensions.size(); i++ ) {
-                X509Extension ext = (X509Extension) extensions.entry(i);
-                ASN1Encodable value = ext.getRealValue();
-                generator.addExtension(ext.getRealObjectID(), ext.isRealCritical(), value);
+        if ( extensions != null ) {
+            try {
+                for ( int i = 0; i < extensions.size(); i++ ) {
+                    final X509Extension ext = (X509Extension) extensions.entry(i);
+                    final ASN1ObjectIdentifier oid = ext.getRealObjectID();
+                    if ( oid == null ) throw newCRLError(runtime, "invalid extension: missing OID");
+                    generator.addExtension(oid, ext.isRealCritical(), ext.getRealValueEncoded());
+                }
             }
+            catch (IOException | IllegalArgumentException e) { throw newCRLError(runtime, e); }
         }
-        catch (IOException e) { throw newCRLError(runtime, e); }
 
-        final PrivateKey privateKey = ((PKey) key).getPrivateKey();
         try {
-            if ( avoidJavaSecurity ) {
-                // NOT IMPLEMENTED
-            }
-            else {
-                //crl = generator.generate(((PKey) key).getPrivateKey());
-            }
-            /*
-            AlgorithmIdentifier keyAldID = new AlgorithmIdentifier(new ASN1ObjectIdentifier(keyAlg));
-            AlgorithmIdentifier digAldID = new AlgorithmIdentifier(new ASN1ObjectIdentifier(digAlg));
-            final BcContentSignerBuilder signerBuilder;
-            final AsymmetricKeyParameter signerPrivateKey;
-            if ( isDSA ) {
-                signerBuilder = new BcDSAContentSignerBuilder(keyAldID, digAldID);
-                DSAPrivateKey privateKey = (DSAPrivateKey) ((PKey) key).getPrivateKey();
-                DSAParameters params = new DSAParameters(
-                        privateKey.getParams().getP(),
-                        privateKey.getParams().getQ(),
-                        privateKey.getParams().getG()
-                );
-                signerPrivateKey = new DSAPrivateKeyParameters(privateKey.getX(), params);
-            }
-            */
-
             final JcaContentSignerBuilder signerBuilder = new JcaContentSignerBuilder(signatureAlgorithm);
             // pin the provider - the default helper signs on any registered provider
             final Provider provider = SecurityHelper.getSecurityProvider();
             if (provider != null) signerBuilder.setProvider(provider);
             ContentSigner signer = signerBuilder.build(privateKey);
-            this.crlHolder = generator.build( signer ); this.crl = null; this.crlValue = null;
+            this.crlHolder = generator.build( signer );
+            this.crl = null;
+            this.crlValue = null;
+            this.signature_algorithm = null;
+        }
+        catch (OperatorCreationException e) {
+            LOG.debugStack(runtime, null, e);
+            final Exception cause = (e.getCause() instanceof Exception) ? (Exception) e.getCause() : e;
+            throw newCRLError(runtime, cause);
         }
         catch (IllegalStateException e) {
             LOG.debugStack(runtime, null, e); throw newCRLError(runtime, e);
         }
         catch (Exception e) {
-            LOG.debugStack(runtime, null, e); throw newCRLError(runtime, e.getMessage());
+            LOG.debugStack(runtime, null, e); throw newCRLError(runtime, e);
         }
         catch (Throwable ex) {
             return throwOperationErrorOrOriginal(runtime, ex);
@@ -704,8 +700,7 @@ public class X509CRL extends RubyObject {
         final ASN1EncodableVector build1 = new ASN1EncodableVector();
         int copyIndex = 0;
         if ( v1.getObjectAt(0) instanceof ASN1Integer ) copyIndex++;
-        final RubyInteger version = this.version == null ? runtime.newFixnum(0) : this.version;
-        build1.add( new ASN1Integer(version.getBigIntegerValue()) );
+        build1.add( new ASN1Integer(this.version) );
         while ( copyIndex < v1.size() ) {
             build1.add( v1.getObjectAt(copyIndex++) );
         }
@@ -729,19 +724,24 @@ public class X509CRL extends RubyObject {
         }
 
         final String digAlg;
+        final String digName;
         if (digest instanceof Digest) {
             digAlg = ((Digest) digest).getShortAlgorithm();
+            digName = ((Digest) digest).getName();
+        } else if (digest instanceof RubyString) {
+            digAlg = Strings.toUpperCase(digest.asJavaString());
+            digName = null;
         } else {
-            digAlg = Strings.toUpperCase(digest.convertToString().toString());
+            throw runtime.newTypeError(digest, Digest._Digest(runtime));
         }
 
         if ( "DSA".equalsIgnoreCase(keyAlg) ) {
-            if ( ( "MD5".equalsIgnoreCase( digAlg ) ) ) {
+            if ( "MD5".equalsIgnoreCase( digAlg ) ) {
                 throw newCRLError(runtime, "unsupported key / digest algorithm ("+ key +" / "+ digAlg +")");
             }
         }
         else if ( "RSA".equalsIgnoreCase(keyAlg) ) {
-            if ( "DSS1".equals(digAlg) || (digest instanceof Digest && "DSS1".equals(((Digest) digest).name().toString())) ) {
+            if ( "DSS1".equals(digAlg) || "DSS1".equals(digName) ) {
                 throw newCRLError(runtime, "unsupported key / digest algorithm ("+ key +" / "+ digAlg +")");
             }
         }
@@ -762,14 +762,10 @@ public class X509CRL extends RubyObject {
 
         final int index = originalTbsCertList.getObjectAt(0) instanceof ASN1Integer ? 1 : 0;
         if (index == 1) {
-            tbsCertList.add(version == null ? originalTbsCertList.getObjectAt(0) :
-                    new ASN1Integer(version.getBigIntegerValue()));
+            tbsCertList.add(new ASN1Integer(this.version));
         }
         tbsCertList.add(originalTbsCertList.getObjectAt(index));
-        if (!(issuer instanceof X509Name)) {
-            throw runtime.newTypeError(issuer == null ? runtime.getNil() : issuer, X509Name._Name(runtime));
-        }
-        tbsCertList.add(((X509Name) issuer).getX500Name());
+        tbsCertList.add(getIssuer().getX500Name());
         final DateTime lastUpdate = getLastUpdate();
         if (lastUpdate == null) throw newCRLError(runtime, "last update not set");
         tbsCertList.add(new Time(lastUpdate.toDate()));
@@ -817,23 +813,34 @@ public class X509CRL extends RubyObject {
         }
     }
 
+    // MRI: ossl_x509crl_verify
     @JRubyMethod
     public IRubyObject verify(final ThreadContext context, final IRubyObject key) {
-        if ( changed ) return context.runtime.getFalse();
-        final PublicKey publicKey = ((PKey) key).getPublicKey();
+        final Ruby runtime = context.runtime;
+        final PKey pkey = X509Cert.checkPKey(runtime, key);
+
+        if ( crl == null && crlHolder == null ) {
+            throw newCRLError(runtime, "unknown signature algorithm");
+        }
+        if ( changed ) return runtime.getFalse();
+
+        final PublicKey publicKey = pkey.getPublicKey();
+        if ( publicKey == null ) return runtime.getFalse();
+
         try {
             boolean valid = SecurityHelper.verify(originalCRL(), publicKey, true);
-            return context.runtime.newBoolean(valid);
+            return runtime.newBoolean(valid);
         }
         catch (GeneralSecurityException e) {
-            LOG.debug(context.runtime, "verify failed", e);
-            return context.runtime.getFalse();
+            LOG.debug(runtime, "verify failed", e);
+            return runtime.getFalse();
         }
         catch (Throwable ex) {
-            return throwOperationErrorOrOriginal(context.runtime, ex);
+            return throwOperationErrorOrOriginal(runtime, ex);
         }
     }
 
+    // overridden in lib/openssl/x509.rb
     @Override
     @JRubyMethod(name = "==")
     public IRubyObject op_equal(ThreadContext context, IRubyObject obj) {

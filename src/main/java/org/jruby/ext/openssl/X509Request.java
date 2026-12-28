@@ -36,10 +36,10 @@ import java.math.BigInteger;
 
 import java.security.GeneralSecurityException;
 import java.security.InvalidKeyException;
+import java.security.PrivateKey;
 import java.security.PublicKey;
 
 import org.bouncycastle.asn1.ASN1Encoding;
-import org.bouncycastle.asn1.ASN1Sequence;
 import org.bouncycastle.asn1.ASN1Set;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.pkcs.Attribute;
@@ -67,11 +67,9 @@ import org.jruby.runtime.Visibility;
 import org.jruby.ext.openssl.impl.PKCS10Request;
 
 import static org.jruby.ext.openssl.OpenSSL.*;
-import static org.jruby.ext.openssl.PKey._PKey;
 import static org.jruby.ext.openssl.X509._X509;
 import static org.jruby.ext.openssl.PKey.supportedSignatureAlgorithm;
 import static org.jruby.ext.openssl.util.RubySupport.newError;
-import static org.jruby.ext.openssl.util.RubySupport.newIOError;
 import static org.jruby.ext.openssl.util.RubySupport.newString;
 
 /**
@@ -87,13 +85,17 @@ public class X509Request extends RubyObject {
         _Request.defineAnnotatedMethods(X509Request.class);
     }
 
+    static RubyClass _Request(final Ruby runtime) {
+        return (RubyClass) _X509(runtime).getConstantAt("Request");
+    }
+
     static RubyClass _RequestError(final Ruby runtime) {
         return (RubyClass) _X509(runtime).getConstantAt("RequestError");
     }
 
-    private IRubyObject subject;
+    private X509Name subject;
     private PKey public_key;
-    private IRubyObject version;
+    private long version = -1;
     private final List<X509Attribute> attributes;
 
     private transient PKCS10Request request;
@@ -103,14 +105,18 @@ public class X509Request extends RubyObject {
         attributes = new ArrayList<>(4);
     }
 
+    // MRI: ossl_x509req_initialize
     @JRubyMethod(name = "initialize", rest = true, visibility = Visibility.PRIVATE)
     public IRubyObject initialize(final ThreadContext context, final IRubyObject[] args) {
-        final Ruby runtime = context.runtime;
+        checkFrozen();
 
+        final Ruby runtime = context.runtime;
         if ( Arity.checkArgumentCount(runtime, args, 0, 1) == 0 ) return this;
 
+        final byte[] bytes = StringHelper.readX509PEM(context, args[0]);
+        final PKCS10Request parsed;
         try {
-            request = new PKCS10Request( StringHelper.readX509PEM(context, args[0]) );
+            parsed = new PKCS10Request(bytes);
         }
         catch (RuntimeException e) {
             LOG.debugStack(runtime, null, e);
@@ -119,116 +125,107 @@ public class X509Request extends RubyObject {
 
         final PublicKey publicKey;
         try {
-            publicKey = request.generatePublicKey();
+            publicKey = parsed.generatePublicKey();
         }
-        catch (IOException|GeneralSecurityException e) {
+        catch (IOException | GeneralSecurityException | RuntimeException e) {
             throw newRequestError(runtime, e);
         }
-        this.public_key = PKey.newInstance(runtime, publicKey);
+        final PKey pkey = PKey.newInstance(runtime, publicKey);
+        final X509Name subj = parsed.getSubject() == null ? null : X509Name.newName(runtime, parsed.getSubject());
 
-        this.subject = newName( context, request.getSubject() );
-
-        final Attribute[] attrs = request.getAttributes();
-        try { // final RubyModule _ASN1 = _ASN1(runtime);
-            if ( attrs != null ) {
+        final Attribute[] attrs = parsed.getAttributes();
+        final List<X509Attribute> parsedAttrs = new ArrayList<>(attrs != null ? attrs.length : 0);
+        if ( attrs != null ) {
+            try {
                 for ( final Attribute attr : attrs ) {
                     final ASN1ObjectIdentifier type = attr.getAttrType();
                     final ASN1Set values = attr.getAttrValues();
-                    attributes.add( newAttribute( context, type, values ) );
+                    parsedAttrs.add( X509Attribute.newAttribute(runtime, type, values) );
                 }
             }
+            catch (IOException e) {
+                throw newRequestError(runtime, e);
+            }
         }
-        catch (IOException e) {
-            throw newRequestError(runtime, e);
-        }
+
+        this.request = parsed;
+        this.public_key = pkey;
+        this.subject = subj;
+        this.version = -1;
+        this.attributes.clear();
+        this.attributes.addAll(parsedAttrs);
 
         return this;
     }
 
-    private static X509Attribute newAttribute(final ThreadContext context,
-        final ASN1ObjectIdentifier type, final ASN1Set values) throws IOException {
-        return X509Attribute.newAttribute(context.runtime, type, values);
-    }
-
-    private static IRubyObject newName(final ThreadContext context, X500Name name) {
-        if ( name == null ) return context.nil;
-        return X509Name.newName(context.runtime, name);
-    }
-
+    // MRI: ossl_x509req_copy
     @Override
     @JRubyMethod(visibility = Visibility.PRIVATE)
     public IRubyObject initialize_copy(IRubyObject obj) {
+        checkFrozen();
         if ( this == obj ) return this;
 
-        checkFrozen();
-
+        final Ruby runtime = getRuntime();
+        if ( !(obj instanceof X509Request) ) {
+            throw runtime.newTypeError(obj, _Request(runtime));
+        }
         final X509Request that = (X509Request) obj;
-        final ThreadContext context = getRuntime().getCurrentContext();
 
-        this.subject = that.subject == null ? null : newName(context, getX500Name(that.subject));
-        this.public_key = that.public_key == null ? null : (PKey) that.public_key.dup();
+        this.subject = X509Cert.copyName(runtime, that.subject);
+        this.public_key = copyPublicKey(runtime, that.public_key);
         this.version = that.version;
 
         this.attributes.clear();
         for ( X509Attribute attribute : that.attributes ) {
-            this.attributes.add( (X509Attribute) attribute.dup() );
+            this.attributes.add( X509Attribute.copy(runtime, attribute) );
         }
 
-        final PKCS10Request request = that.request;
-        if ( request != null ) {
-            final ASN1Sequence requestSequence = request.toASN1Structure();
-            this.request = requestSequence.size() == 0 ? null : new PKCS10Request(requestSequence);
-        }
-        else {
-            this.request = null;
-        }
+        this.request = that.isSigned() ? new PKCS10Request(that.request.toASN1Structure()) : null;
 
         return this;
     }
 
-    private PKCS10Request getRequest() {
-        if ( request != null ) return request;
-
-        PublicKey publicKey = null;
-        if ( public_key != null && ! public_key.isNil() ) {
-            publicKey = public_key.getPublicKey();
-        }
-        X500Name subjectName = subject != null ? getX500Name(subject) : null;
-        final ThreadContext context = getRuntime().getCurrentContext();
-        return request = new PKCS10Request( subjectName, publicKey, newAttributesImpl(context) );
+    private boolean isSigned() {
+        return request != null && request.isSigned();
     }
 
-    private static X500Name getX500Name(final IRubyObject name) {
-        if ( name.isNil() ) return null;
-        return ((X509Name) name).getX500Name();
+    private PKCS10Request requireSignedRequest(final Ruby runtime, final String message) {
+        if ( !isSigned() ) throw newRequestError(runtime, message);
+        return request;
     }
 
+    // MRI: ossl_x509req_to_pem
     @JRubyMethod(name = { "to_pem", "to_s" })
     public RubyString to_pem() {
+        final Ruby runtime = getRuntime();
+        final PKCS10Request signed = requireSignedRequest(runtime, "illegal zero content");
         StringWriter writer = new StringWriter();
         try {
-            PEMInputOutput.writeX509Request(writer, getRequest());
-            return getRuntime().newString( writer.toString() );
+            PEMInputOutput.writeX509Request(writer, signed);
+            return runtime.newString( writer.toString() );
         }
         catch (IOException e) {
-            throw newIOError(getRuntime(), e);
+            throw newRequestError(runtime, e);
         }
     }
 
+    // MRI: ossl_x509req_to_der
     @JRubyMethod
     public RubyString to_der() {
+        final Ruby runtime = getRuntime();
         try {
-            return newString(getRuntime(), toDER());
+            return newString(runtime, toDER(runtime));
         }
         catch (IOException ex) {
-            throw getRuntime().newIOErrorFromException(ex);
+            throw newRequestError(runtime, ex);
         }
     }
 
-    final byte[] toDER() throws IOException {
-        return getRequest().toASN1Structure().getEncoded(ASN1Encoding.DER);
+    private byte[] toDER(final Ruby runtime) throws IOException {
+        return requireSignedRequest(runtime, "illegal zero content").toASN1Structure().getEncoded(ASN1Encoding.DER);
     }
 
+    // overridden in lib/openssl/x509.rb
     @Override
     @JRubyMethod(name = "==")
     public IRubyObject op_equal(ThreadContext context, IRubyObject obj) {
@@ -238,12 +235,14 @@ public class X509Request extends RubyObject {
     private IRubyObject equalImpl(final Ruby runtime, IRubyObject obj) {
         if (this == obj) return runtime.getTrue();
         if (obj instanceof X509Request) {
+            final X509Request other = (X509Request) obj;
+            if (!isSigned() || !other.isSigned()) return runtime.getFalse();
             boolean equal;
             try {
-                equal = Arrays.equals(toDER(), ((X509Request) obj).toDER());
+                equal = Arrays.equals(toDER(runtime), other.toDER(runtime));
             }
             catch (IOException e) {
-                throw getRuntime().newIOErrorFromException(e);
+                throw newRequestError(runtime, e);
             }
             return runtime.newBoolean(equal);
         }
@@ -255,6 +254,7 @@ public class X509Request extends RubyObject {
         return equalImpl(getRuntime(), obj);
     }
 
+    // MRI: ossl_x509req_to_text
     @JRubyMethod
     public IRubyObject to_text(final ThreadContext context) {
         final Ruby runtime = context.runtime;
@@ -265,31 +265,26 @@ public class X509Request extends RubyObject {
         text.append("Certificate Request:\n");
         text.append(S20, 0, 4).append("Data:\n");
 
-        final int version;
-        if (request != null && request.getVersion() != null) {
-            version = request.getVersion().intValue();
-        } else {
-            version = this.version == null ? 0 : RubyNumeric.fix2int(this.version);
-        }
+        final long ver = Math.max(0, getVersion());
         text.append(S20, 0, 8)
-                .append("Version: ").append(version + 1)
-                .append(" (0x").append(Integer.toString(version, 16)).append(")\n");
+                .append("Version: ").append(ver + 1)
+                .append(" (0x").append(Long.toHexString(ver)).append(")\n");
 
-        text.append(S20, 0, 8).append("Subject: ").append(subject()).append('\n');
+        text.append(S20, 0, 8).append("Subject: ");
+        if (subject != null) text.append(subject);
+        text.append('\n');
 
         text.append(S20, 0, 8).append("Subject Public Key Info:\n");
         final PublicKey publicKey = public_key == null ? null : public_key.getPublicKey();
         if (publicKey != null) {
             text.append(S20, 0, 12).append("Public Key Algorithm: ").append(publicKey.getAlgorithm()).append('\n');
-            if (public_key != null) {
-                try {
-                    final RubyString keyText = public_key.to_text();
-                    for (CharSequence line : StringHelper.split(keyText, '\n')) {
-                        text.append(S20, 0, 16).append(line).append('\n');
-                    }
-                } catch (Exception e) {
-                    text.append(S20, 0, 16).append("Unable to print public key\n");
+            try {
+                final RubyString keyText = public_key.to_text();
+                for (CharSequence line : StringHelper.split(keyText, '\n')) {
+                    text.append(S20, 0, 16).append(line).append('\n');
                 }
+            } catch (Exception e) {
+                text.append(S20, 0, 16).append("Unable to print public key\n");
             }
         }
 
@@ -302,7 +297,7 @@ public class X509Request extends RubyObject {
                 // pad to column 25 after indent, then value
                 text.append(S20, 0, 4).append(':');
                 final IRubyObject val = attr.value();
-                if (!val.isNil()) text.append(val);
+                if (val != null && !val.isNil()) text.append(val);
                 text.append('\n');
             }
         }
@@ -319,40 +314,52 @@ public class X509Request extends RubyObject {
         return newString(runtime, text);
     }
 
+    private long getVersion() {
+        final BigInteger certVersion = request == null ? null : request.getVersion();
+        return certVersion != null ? certVersion.longValue() : version;
+    }
+
+    // MRI: ossl_x509req_get_version
     @JRubyMethod
     public IRubyObject version() {
-        final PKCS10Request request = getRequest(); // (false)
-        if ( request != null ) {
-            BigInteger certVersion = request.getVersion();
-            if ( certVersion != null ) {
-                return getRuntime().newFixnum( certVersion.intValue() );
-            }
+        return getRuntime().newFixnum(getVersion());
+    }
+
+    // MRI: ossl_x509req_set_version
+    @JRubyMethod(name = "version=")
+    public IRubyObject set_version(final ThreadContext context, final IRubyObject version) {
+        final long ver = RubyNumeric.num2long(version);
+        if ( ver < 0 ) {
+            throw newRequestError(context.runtime, "version must be >= 0!");
         }
-        return version == null ? getRuntime().newFixnum(-1) : version;
+        if ( ver != 0 ) {
+            LOG.warnWithCaller(context.runtime, "version= has no effect on certification request");
+        }
+        this.version = ver;
+        return version;
     }
 
-    @JRubyMethod(name="version=")
-    public IRubyObject set_version(final ThreadContext context, IRubyObject version) {
-        LOG.warnWithCaller(context.runtime, "version= has no effect on certification request");
-        return this.version = version;
-    }
-
+    // MRI: ossl_x509req_get_subject
     @JRubyMethod
     public IRubyObject subject() {
-        return subject == null ? subject = getRuntime().getNil() : subject;
+        final Ruby runtime = getRuntime();
+        return subject == null ? X509Name.newName(runtime) : X509Cert.copyName(runtime, subject);
     }
 
-    @JRubyMethod(name="subject=")
+    // MRI: ossl_x509req_set_subject
+    @JRubyMethod(name = "subject=")
     public IRubyObject set_subject(final IRubyObject val) {
-        if ( val != this.subject ) {
-            if (request != null) {
-                request.setSubject( getX500Name(val) );
-            }
-            this.subject = val;
+        final Ruby runtime = getRuntime();
+        final X509Name name = X509Cert.checkName(runtime, val);
+        final X509Name copy = X509Cert.copyName(runtime, name);
+        if ( request != null ) {
+            request.setSubject(copy.getX500Name());
         }
+        this.subject = copy;
         return val;
     }
 
+    // MRI: ossl_x509req_get_signature_algorithm
     @JRubyMethod
     public IRubyObject signature_algorithm(final ThreadContext context) {
         return context.runtime.newString(getSignatureAlgorithm());
@@ -365,40 +372,76 @@ public class X509Request extends RubyObject {
         return name == null ? "" : name;
     }
 
-    @JRubyMethod
-    public IRubyObject public_key() {
-        return public_key == null ? getRuntime().getNil() : public_key;
+    PKey getPublicKey() {
+        return public_key;
     }
 
-    @JRubyMethod(name="public_key=")
-    public IRubyObject set_public_key(final IRubyObject pkey) {
-        if ( pkey != this.public_key ) {
-            if (request != null) {
-                request.setPublicKey( ((PKey) pkey).getPublicKey() );
-            }
-            this.public_key = (PKey) pkey;
+    private static PKey copyPublicKey(final Ruby runtime, final PKey key) {
+        if ( key == null ) return null;
+        final PublicKey pubKey = key.getPublicKey();
+        return pubKey == null ? null : PKey.newInstance(runtime, pubKey);
+    }
+
+    // MRI: ossl_x509req_get_public_key
+    @JRubyMethod
+    public IRubyObject public_key() {
+        if ( public_key == null ) {
+            throw newRequestError(getRuntime(), "decode error");
         }
+        return public_key;
+    }
+
+    // MRI: ossl_x509req_set_public_key
+    @JRubyMethod(name = "public_key=")
+    public IRubyObject set_public_key(final IRubyObject pkey) {
+        final Ruby runtime = getRuntime();
+        final PKey key = X509Cert.checkPKey(runtime, pkey);
+        final PublicKey pubKey = key.getPublicKey();
+        if ( pubKey == null ) {
+            throw newRequestError(runtime, "public key missing");
+        }
+        final PKey pub = PKey.newInstance(runtime, pubKey);
+        if ( request != null ) {
+            request.setPublicKey(pubKey);
+        }
+        this.public_key = pub;
         return pkey;
     }
 
+    // MRI: ossl_x509req_sign
     @JRubyMethod
     public IRubyObject sign(final ThreadContext context, final IRubyObject key, final IRubyObject _digest) {
-        final PKey pkey = (PKey) key;
         final Ruby runtime = context.runtime;
+        final PKey pkey = X509Cert.checkPKey(runtime, key);
+        final PrivateKey privateKey = X509Cert.checkPrivateKey(runtime, pkey);
 
+        final AlgorithmIdentifier eddsaAlgId;
+        final Digest digest;
+        if ( _digest.isNil() && PKeyEdDSA.isEdDSAAlgorithm(pkey.getAlgorithm()) ) {
+            eddsaAlgId = new DefaultSignatureAlgorithmIdentifierFinder().find(pkey.getAlgorithm());
+            digest = null;
+        }
+        else {
+            eddsaAlgId = null;
+            digest = Digest.getDigest(context, _digest);
+            supportedSignatureAlgorithm(runtime, _RequestError(runtime), pkey, digest);
+        }
+
+        final PublicKey pubKey = public_key == null ? null : public_key.getPublicKey();
+        if ( pubKey == null ) {
+            throw newRequestError(runtime, "public key not set");
+        }
+
+        final X500Name subjectName = (subject == null ? X509Name.newName(runtime) : subject).getX500Name();
+        final PKCS10Request newRequest = new PKCS10Request(subjectName, pubKey, newAttributesImpl(context));
         try {
-            request = null;
-            if (_digest.isNil() && PKeyEdDSA.isEdDSAAlgorithm(pkey.getAlgorithm())) {
-                // PureEdDSA (Ed25519/Ed448) — pass algorithm identifier directly
-                final String keyAlg = pkey.getAlgorithm();
-                AlgorithmIdentifier algId = new DefaultSignatureAlgorithmIdentifierFinder().find(keyAlg);
-                getRequest().sign( pkey.getPrivateKey(), algId );
+            if ( eddsaAlgId != null ) {
+                newRequest.sign(privateKey, eddsaAlgId);
             }
             else {
-                Digest digest = Digest.getDigest(context, _digest);
-                supportedSignatureAlgorithm(runtime, _RequestError(runtime), public_key, digest);
-                getRequest().sign( pkey.getPrivateKey(), digest.getShortAlgorithm() );
+                newRequest.sign(privateKey, digest.getShortAlgorithm());
             }
+            this.request = newRequest;
         }
         catch (InvalidKeyException e) {
             LOG.debug(runtime, "sign invalid key", e);
@@ -423,70 +466,109 @@ public class X509Request extends RubyObject {
     }
 
     private static Attribute newAttributeImpl(final ThreadContext context, final X509Attribute attribute) {
-        return Attribute.getInstance( attribute.toASN1( context ) );
+        try {
+            return Attribute.getInstance( attribute.toASN1( context ) );
+        }
+        catch (IllegalArgumentException e) {
+            throw newRequestError(context.runtime, e);
+        }
     }
 
+    // MRI: ossl_x509req_verify
     @JRubyMethod
-    public IRubyObject verify(final ThreadContext context, IRubyObject key) {
+    public IRubyObject verify(final ThreadContext context, final IRubyObject key) {
         final Ruby runtime = context.runtime;
+        final PKey pkey = X509Cert.checkPKey(runtime, key);
+        final PKCS10Request signed = requireSignedRequest(runtime, "request not signed");
+
+        final PublicKey publicKey = pkey.getPublicKey();
+        if ( publicKey == null ) return context.fals;
+
         try {
-            if (!(key instanceof PKey)) { // due PKeyEC
-                key = key.callMethod(context, "public_key");
-                if (!(key instanceof PKey)) {
-                    throw context.runtime.newTypeError(key, _PKey(runtime));
-                }
-            }
-            boolean signatureValid = getRequest().verify( ((PKey) key).getPublicKey() );
-            return runtime.newBoolean(signatureValid);
+            return runtime.newBoolean(signed.verify(publicKey));
         }
         catch (InvalidKeyException e) {
             LOG.debug(runtime, "verify invalid key", e);
             throw newRequestError(runtime, "invalid key supplied", e);
-        }
-        catch (RuntimeException e) {
-            LOG.debugStack(runtime, "verify", e);
-            return context.nil;
         }
         catch (Throwable ex) {
             return throwOperationErrorOrOriginal(runtime, ex);
         }
     }
 
+    // MRI: ossl_x509req_get_attributes
     @JRubyMethod
     public IRubyObject attributes() {
-        @SuppressWarnings("unchecked")
-        List<IRubyObject> attributes = (List) this.attributes;
-        return getRuntime().newArray(attributes);
+        final Ruby runtime = getRuntime();
+        final IRubyObject[] copy = new IRubyObject[attributes.size()];
+        for ( int i = 0; i < copy.length; i++ ) {
+            copy[i] = X509Attribute.copy(runtime, attributes.get(i));
+        }
+        return RubyArray.newArrayNoCopy(runtime, copy);
     }
 
+    // MRI: ossl_x509req_set_attributes
     @JRubyMethod(name = "attributes=")
-    public IRubyObject set_attributes(final ThreadContext context,final IRubyObject attributes) {
-        this.attributes.clear();
+    public IRubyObject set_attributes(final ThreadContext context, final IRubyObject attributes) {
+        final Ruby runtime = context.runtime;
+        if ( !(attributes instanceof RubyArray) ) {
+            throw runtime.newTypeError(attributes, runtime.getArray());
+        }
         final RubyArray attrs = (RubyArray) attributes;
-        for ( int i = 0; i < attrs.size(); i++ ) {
-            this.attributes.add( (X509Attribute) attrs.entry(i) );
+        final int size = attrs.size();
+        // check element types first so TypeError takes precedence over RequestError
+        final X509Attribute[] validated = new X509Attribute[size];
+        for ( int i = 0; i < size; i++ ) {
+            validated[i] = checkAttribute(runtime, attrs.eltInternal(i));
         }
-        if (request != null) {
-            request.setAttributes( newAttributesImpl(context) );
+        final List<X509Attribute> copies = new ArrayList<>(size);
+        final List<Attribute> bcAttrs = request != null ? new ArrayList<>(size) : null;
+        for ( final X509Attribute attr : validated ) {
+            final X509Attribute copy = copyAttribute(runtime, attr);
+            copies.add(copy);
+            if ( bcAttrs != null ) bcAttrs.add(newAttributeImpl(context, copy));
         }
+        this.attributes.clear();
+        this.attributes.addAll(copies);
+        if ( bcAttrs != null ) request.setAttributes(bcAttrs);
         return attributes;
     }
 
+    // MRI: ossl_x509req_add_attribute
     @JRubyMethod
-    public IRubyObject add_attribute(final ThreadContext context,final IRubyObject attribute) {
-        attributes.add( (X509Attribute) attribute );
-        if (request != null) {
-            request.addAttribute( newAttributeImpl( context, (X509Attribute) attribute ) );
-        }
+    public IRubyObject add_attribute(final ThreadContext context, final IRubyObject attribute) {
+        final Ruby runtime = context.runtime;
+        final X509Attribute copy = copyAttribute(runtime, checkAttribute(runtime, attribute));
+        final Attribute bcAttr = request != null ? newAttributeImpl(context, copy) : null;
+        attributes.add(copy);
+        if ( bcAttr != null ) request.addAttribute(bcAttr);
         return attribute;
     }
 
+    private static X509Attribute checkAttribute(final Ruby runtime, final IRubyObject obj) {
+        if ( !(obj instanceof X509Attribute) ) {
+            throw runtime.newTypeError(obj, X509Attribute._Attribute(runtime));
+        }
+        return (X509Attribute) obj;
+    }
+
+    private static X509Attribute copyAttribute(final Ruby runtime, final X509Attribute attr) {
+        if ( !attr.isInitialized() ) {
+            throw newRequestError(runtime, "invalid attribute: missing OID or value");
+        }
+        return X509Attribute.copy(runtime, attr);
+    }
+
+    private static RaiseException newRequestError(Ruby runtime, String message) {
+        return newError(runtime, _RequestError(runtime), message);
+    }
+
     private static RaiseException newRequestError(Ruby runtime, Exception e) {
-        return newError(runtime, _X509(runtime).getClass("RequestError"), e);
+        return newError(runtime, _RequestError(runtime), e);
     }
 
     private static RaiseException newRequestError(Ruby runtime, String message, Exception cause) {
-        return newError(runtime, _X509(runtime).getClass("RequestError"), message, cause);
+        return newError(runtime, _RequestError(runtime), message, cause);
     }
 
 }// X509Request

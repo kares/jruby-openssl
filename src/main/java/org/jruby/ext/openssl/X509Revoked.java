@@ -46,14 +46,12 @@ import org.joda.time.DateTime;
 import org.jruby.Ruby;
 import org.jruby.RubyArray;
 import org.jruby.RubyClass;
-import org.jruby.RubyInteger;
 import org.jruby.RubyModule;
 import org.jruby.RubyObject;
 import org.jruby.RubyString;
 import org.jruby.RubyTime;
 import org.jruby.anno.JRubyMethod;
 import org.jruby.exceptions.RaiseException;
-import org.jruby.ext.openssl.util.RubySupport;
 import org.jruby.runtime.ThreadContext;
 import org.jruby.runtime.builtin.IRubyObject;
 import org.jruby.runtime.Visibility;
@@ -80,16 +78,22 @@ public class X509Revoked extends RubyObject {
         return _X509(runtime).getClass("Revoked");
     }
 
+    static RubyClass _RevokedError(final Ruby runtime) {
+        return _X509(runtime).getClass("RevokedError");
+    }
+
     static RaiseException newRevokedError(final Ruby runtime, final String message) {
-        return newError(runtime, _X509(runtime).getClass("RevokedError"), message);
+        return newError(runtime, _RevokedError(runtime), message);
     }
 
     static X509Revoked newInstance(final ThreadContext context, final X509CRLEntry entry) {
         final Ruby runtime = context.runtime;
 
         final X509Revoked revoked = new X509Revoked(runtime, _Revoked(runtime));
-        revoked.serial = BN.newInstance(runtime, entry.getSerialNumber());
-        revoked.time = RubyTime.newTime(runtime, entry.getRevocationDate().getTime());
+        revoked.serial = entry.getSerialNumber();
+        if ( entry.getRevocationDate() != null ) {
+            revoked.time = X509Cert.newUtcTime(runtime, entry.getRevocationDate().getTime());
+        }
 
         if ( entry.hasExtensions() ) {
             final Set<String> criticalExtOIDs = entry.getCriticalExtensionOIDs();
@@ -117,7 +121,7 @@ public class X509Revoked extends RubyObject {
         catch (IOException e) { throw newExtensionError(context.runtime, e); }
     }
 
-    private BN serial;
+    private BigInteger serial;
     private RubyArray extensions;
     private RubyTime time;
 
@@ -125,23 +129,30 @@ public class X509Revoked extends RubyObject {
         super(runtime,type);
     }
 
+    private void copyFrom(final Ruby runtime, final X509Revoked other) {
+        if ( other.time == null ) {
+            throw newRevokedError(runtime, "revocation time not set");
+        }
+        this.serial = other.serial;
+        this.time = X509Cert.copyTime(runtime, other.time);
+        this.extensions = other.extensions == null ? null : X509Extension.copyExtensions(runtime, other.extensions, _RevokedError(runtime));
+    }
+
     static X509Revoked copy(final Ruby runtime, final X509Revoked revoked) {
         final X509Revoked copy = new X509Revoked(runtime, _Revoked(runtime));
-        copy.serial = BN.newInstance(runtime, revoked.getSerial().getValue());
-        if (revoked.time != null) {
-            copy.time = RubyTime.newTime(runtime, revoked.time.getJavaDate().getTime());
-        }
-        if (revoked.extensions != null) {
-            copy.extensions = X509Extension.copyExtensions(runtime, revoked.extensions);
-        }
+        copy.copyFrom(runtime, revoked);
         return copy;
     }
 
     static RubyArray copyRevoked(final Ruby runtime, final RubyArray array) {
         final int length = array.size();
+        // check element types first so TypeError takes precedence over RevokedError
+        for (int i = 0; i < length; i++) {
+            asRevoked(runtime, array.eltInternal(i));
+        }
         final IRubyObject[] copy = new IRubyObject[length];
         for (int i = 0; i < length; i++) {
-            copy[i] = X509Revoked.copy(runtime, X509Revoked.asRevoked(runtime, array.eltInternal(i)));
+            copy[i] = copy(runtime, (X509Revoked) array.eltInternal(i));
         }
         return RubyArray.newArrayNoCopy(runtime, copy);
     }
@@ -151,31 +162,43 @@ public class X509Revoked extends RubyObject {
         return (X509Revoked) value;
     }
 
+    // MRI: ossl_x509revoked_initialize
     @JRubyMethod(name = "initialize", rest = true, visibility = Visibility.PRIVATE)
     public IRubyObject initialize(final ThreadContext context, final IRubyObject[] args) {
-        serial = BN.newInstance(context.runtime, BigInteger.ZERO);
         return this;
     }
 
-    BN getSerial() {
-        return serial;
+    // MRI: ossl_x509revoked_initialize_copy
+    @Override
+    @JRubyMethod(visibility = Visibility.PRIVATE)
+    public IRubyObject initialize_copy(final IRubyObject obj) {
+        checkFrozen();
+        if ( this == obj ) return this;
+        final Ruby runtime = getRuntime();
+        final X509Revoked other = asRevoked(runtime, obj);
+        copyFrom(runtime, other);
+        super.initialize_copy(obj);
+        return this;
     }
 
+    BigInteger getSerial() {
+        return serial != null ? serial : BigInteger.ZERO;
+    }
+
+    // MRI: ossl_x509revoked_get_serial
     @JRubyMethod
     public IRubyObject serial() {
-        return this.serial;
+        return BN.newBN(getRuntime(), getSerial());
     }
 
+    // MRI: ossl_x509revoked_set_serial
     @JRubyMethod(name = "serial=")
     public IRubyObject set_serial(ThreadContext context, final IRubyObject serial) {
-        if (serial instanceof BN) {
-            return this.serial = (BN) serial;
+        if ( serial.isNil() ) {
+            throw context.runtime.newTypeError("Cannot convert into OpenSSL::BN");
         }
-        if (serial instanceof RubyInteger) {
-            BigInteger value = ((RubyInteger) serial).getBigIntegerValue();
-            return this.serial = BN.newInstance(context.runtime, value);
-        }
-        throw context.runtime.newTypeError(serial, context.runtime.getInteger());
+        this.serial = BN.asBigInteger(serial);
+        return serial;
     }
 
     DateTime getTime() {
@@ -183,44 +206,53 @@ public class X509Revoked extends RubyObject {
         return time.getDateTime();
     }
 
+    // MRI: ossl_x509revoked_get_time
     @JRubyMethod
     public IRubyObject time() {
         return time == null ? getRuntime().getNil() : time;
     }
 
+    // MRI: ossl_x509revoked_set_time
     @JRubyMethod(name = "time=")
     public IRubyObject set_time(ThreadContext context, final IRubyObject time) {
-        return this.time = X509Cert.toUtcTime(context, time);
+        this.time = X509Cert.toUtcTime(context, time);
+        return time;
     }
 
     boolean hasExtensions() {
         return extensions != null && extensions.size() > 0;
     }
 
+    RubyArray getExtensions() {
+        return extensions;
+    }
+
+    // MRI: ossl_x509revoked_get_extensions
     @JRubyMethod
     public RubyArray extensions(ThreadContext context) {
-        return extensions == null ? context.runtime.newEmptyArray() : RubySupport.copyArray(context.runtime, extensions);
+        return extensions == null ? context.runtime.newEmptyArray() : X509Extension.copyExtensions(context.runtime, extensions);
     }
 
     private RubyArray extensionsInternal() {
         return extensions == null ? extensions = RubyArray.newArray(getRuntime(), 4) : extensions;
     }
 
+    // MRI: ossl_x509revoked_set_extensions
     @JRubyMethod(name = "extensions=")
     public IRubyObject set_extensions(ThreadContext context, final IRubyObject extensions) {
+        final Ruby runtime = context.runtime;
         if (!(extensions instanceof RubyArray)) {
-            throw context.runtime.newTypeError(extensions, context.runtime.getArray());
+            throw runtime.newTypeError(extensions, runtime.getArray());
         }
-        this.extensions = X509Extension.copyExtensions(context.runtime, (RubyArray) extensions);
+        this.extensions = X509Extension.copyExtensions(runtime, (RubyArray) extensions, _RevokedError(runtime));
         return extensions;
     }
 
+    // MRI: ossl_x509revoked_add_extension
     @JRubyMethod
     public IRubyObject add_extension(ThreadContext context, final IRubyObject ext) {
-        if (!(ext instanceof X509Extension)) {
-            throw context.runtime.newTypeError(ext, X509Extension._Extension(context.runtime));
-        }
-        extensionsInternal().append(X509Extension.copy(context.runtime, (X509Extension) ext));
+        final Ruby runtime = context.runtime;
+        extensionsInternal().append(X509Extension.copyExtension(runtime, ext, _RevokedError(runtime)));
         return ext;
     }
 
@@ -231,6 +263,7 @@ public class X509Revoked extends RubyObject {
         return ObjectSupport.inspect(this, Collections.EMPTY_LIST);
     }
 
+    // MRI: ossl_x509revoked_to_der
     @JRubyMethod
     public RubyString to_der() {
         try {
@@ -246,7 +279,7 @@ public class X509Revoked extends RubyObject {
         if (revokedTime == null) throw newRevokedError(getRuntime(), "revocation time not set");
 
         final ASN1EncodableVector vec = new ASN1EncodableVector();
-        vec.add(new ASN1Integer(getSerial().getValue()));
+        vec.add(new ASN1Integer(getSerial()));
         vec.add(new Time(revokedTime.toDate()));
         if (hasExtensions()) {
             final RubyArray extensions = this.extensions;

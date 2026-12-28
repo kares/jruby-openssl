@@ -28,8 +28,7 @@
 package org.jruby.ext.openssl;
 
 import java.io.IOException;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -38,16 +37,19 @@ import java.util.List;
 
 import javax.security.auth.x500.X500Principal;
 
-import org.bouncycastle.asn1.ASN1Object;
+import org.bouncycastle.asn1.ASN1BitString;
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1EncodableVector;
 import org.bouncycastle.asn1.ASN1Encoding;
+import org.bouncycastle.asn1.ASN1GeneralizedTime;
 import org.bouncycastle.asn1.ASN1InputStream;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.ASN1Primitive;
 import org.bouncycastle.asn1.ASN1Sequence;
 import org.bouncycastle.asn1.ASN1Set;
-import org.bouncycastle.asn1.ASN1Primitive;
 import org.bouncycastle.asn1.ASN1String;
+import org.bouncycastle.asn1.ASN1UTCTime;
 import org.bouncycastle.asn1.BERTags;
 import org.bouncycastle.asn1.DERBMPString;
 import org.bouncycastle.asn1.DERBitString;
@@ -70,14 +72,15 @@ import org.bouncycastle.asn1.x500.RDN;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x500.X500NameBuilder;
 import org.bouncycastle.asn1.x500.style.BCStyle;
-import org.bouncycastle.util.encoders.Hex;
 
 import org.jruby.Ruby;
 import org.jruby.RubyArray;
 import org.jruby.RubyBasicObject;
+import org.jruby.RubyBignum;
 import org.jruby.RubyBoolean;
 import org.jruby.RubyClass;
 import org.jruby.RubyFixnum;
+import org.jruby.RubyFloat;
 import org.jruby.RubyHash;
 import org.jruby.RubyModule;
 import org.jruby.RubyNumeric;
@@ -86,6 +89,7 @@ import org.jruby.RubyString;
 import org.jruby.anno.JRubyMethod;
 import org.jruby.exceptions.RaiseException;
 import org.jruby.ext.openssl.log.Logger;
+import org.jruby.runtime.Arity;
 import org.jruby.runtime.ThreadContext;
 import org.jruby.runtime.Visibility;
 import org.jruby.runtime.builtin.IRubyObject;
@@ -174,6 +178,13 @@ public class X509Name extends RubyObject {
     public static final int ONELINE = 8520479;
     public static final int MULTILINE = 44302342;
 
+    private static final int XN_FLAG_SEP_MASK = 0xf << 16;
+    private static final int XN_FLAG_SEP_COMMA_PLUS = 1 << 16;
+    private static final int XN_FLAG_SEP_MULTILINE = 4 << 16;
+
+    private static final BigInteger ULONG_MIN = BigInteger.valueOf(Long.MIN_VALUE);
+    private static final BigInteger ULONG_MAX = BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE);
+
     public X509Name(Ruby runtime, RubyClass type) {
         super(runtime,type);
         oids = new ArrayList<>(4);
@@ -191,91 +202,97 @@ public class X509Name extends RubyObject {
     private transient X500Name canonicalName;
 
     private void fromASN1Sequence(final byte[] encoded) {
-        try {
-            fromASN1Sequence((ASN1Sequence) new ASN1InputStream(encoded).readObject());
+        final Ruby runtime = getRuntime();
+        if (encoded.length == 0) {
+            throw newNameError(runtime, "too small");
         }
-        catch (IOException e) {
-            throw newNameError(getRuntime(), e.getClass().getName() + ":" + e.getMessage());
+        final ASN1Primitive obj;
+        try (ASN1InputStream is = new ASN1InputStream(encoded)) {
+            obj = is.readObject();
         }
+        catch (IOException | RuntimeException e) {
+            throw newNameError(runtime, e.getClass().getName() + ":" + e.getMessage(), e);
+        }
+        if (!(obj instanceof ASN1Sequence)) {
+            throw newNameError(runtime, "nested asn1 error");
+        }
+        fromASN1Sequence((ASN1Sequence) obj);
     }
 
     void fromASN1Sequence(final ASN1Sequence seq) {
-        oids.clear(); values.clear(); types.clear(); rdnEnds.clear();
-        if ( seq != null ) {
-            for ( Enumeration e = seq.getObjects(); e.hasMoreElements(); ) {
-                ASN1Object element = (ASN1Object) e.nextElement();
-                if ( element instanceof RDN ) {
-                    fromRDNElement((RDN) element);
-                }
-                else if ( element instanceof ASN1Sequence ) {
-                    fromASN1Sequence(element);
-                }
-                else {
-                    fromASN1Set(element);
+        final Ruby runtime = getRuntime();
+        if (seq == null) {
+            throw newNameError(runtime, "nested asn1 error");
+        }
+        final int size = seq.size();
+        final List<ASN1ObjectIdentifier> newOids = new ArrayList<>(size);
+        final List<ASN1Encodable> newValues = new ArrayList<>(size);
+        final List<Integer> newTypes = new ArrayList<>(size);
+        final List<Integer> newRdnEnds = new ArrayList<>(size);
+
+        for (Enumeration<?> e = seq.getObjects(); e.hasMoreElements(); ) {
+            final Object element = e.nextElement();
+            if (element instanceof RDN) {
+                final AttributeTypeAndValue[] tvs = ((RDN) element).getTypesAndValues();
+                if (tvs.length > 0) {
+                    for (AttributeTypeAndValue tv : tvs) {
+                        parseEntry(runtime, tv.getType(), tv.getValue(), newOids, newValues, newTypes);
+                    }
+                    newRdnEnds.add(newOids.size());
                 }
             }
+            else if (element instanceof ASN1Set) {
+                final ASN1Set set = (ASN1Set) element;
+                if (set.size() > 0) {
+                    for (int i = 0; i < set.size(); i++) {
+                        final ASN1Encodable item = set.getObjectAt(i);
+                        if (!(item instanceof ASN1Sequence)) {
+                            throw newNameError(runtime, "nested asn1 error");
+                        }
+                        final ASN1Sequence tv = (ASN1Sequence) item;
+                        if (tv.size() != 2 || !(tv.getObjectAt(0) instanceof ASN1ObjectIdentifier)) {
+                            throw newNameError(runtime, "nested asn1 error");
+                        }
+                        parseEntry(runtime, (ASN1ObjectIdentifier) tv.getObjectAt(0), tv.getObjectAt(1),
+                                newOids, newValues, newTypes);
+                    }
+                    newRdnEnds.add(newOids.size());
+                }
+            }
+            else {
+                throw newNameError(runtime, "nested asn1 error");
+            }
         }
-    }
 
-    private void fromRDNElement(final RDN rdn) {
-        final Ruby runtime = getRuntime();
-        for( AttributeTypeAndValue tv: rdn.getTypesAndValues() ) {
-            oids.add( tv.getType() );
-            final ASN1Encodable val = tv.getValue();
-            addValue( val );
-            addType( runtime, val );
-        }
-        rdnEnds.add(oids.size());
-    }
-
-    private void fromASN1Set(final ASN1Object element) {
-        ASN1Set typeAndValue = ASN1Set.getInstance(element);
-        for ( int i = 0; i < typeAndValue.size(); i++ ) {
-            fromASN1Sequence( typeAndValue.getObjectAt(i) );
-        }
-        rdnEnds.add(oids.size());
-    }
-
-    private void fromASN1Sequence(final ASN1Encodable element) {
-        ASN1Sequence typeAndValue = ASN1Sequence.getInstance(element);
-        oids.add( (ASN1ObjectIdentifier) typeAndValue.getObjectAt(0) );
-        final ASN1Encodable val = typeAndValue.getObjectAt(1);
-        addValue( val );
-        addType( getRuntime(), val );
-    }
-
-    private void addValue(final ASN1Encodable value) {
-        if ( value instanceof ASN1String ) {
-            this.values.add( value );
-        }
-        else {
-            LOG.warn(getRuntime(), "addValue value is not an ASN1 string = '" +
-                    value + "' (" + ( value == null ? "" : value.getClass().getName()) + ")");
-            this.values.add( value ); // TODO should not happen?!
-        }
-    }
-
-    private void addType(final Ruby runtime, final ASN1Encodable value) {
-        this.name = null; // NOTE: each fromX factory calls this ...
-        this.canonicalName = null;
-        final Integer type = ASN1.typeId(value);
-        if (type == null) {
-            LOG.warn(runtime, "addType could not resolve type for: " +
-                 value + " (" + (value == null ? "" : value.getClass().getName()) + ")");
-        }
-        this.types.add(type);
-    }
-
-    private void addEntry(ASN1ObjectIdentifier oid, RubyString value, final int type) throws IOException {
+        oids.clear(); oids.addAll(newOids);
+        values.clear(); values.addAll(newValues);
+        types.clear(); types.addAll(newTypes);
+        rdnEnds.clear(); rdnEnds.addAll(newRdnEnds);
         this.name = null;
         this.canonicalName = null;
-        this.values.add(convertNameEntryValue(oid, value, type));
-        this.oids.add(oid);
-        this.types.add(type);
+    }
+
+    private static void parseEntry(final Ruby runtime, final ASN1ObjectIdentifier oid, final ASN1Encodable val,
+                                   final List<ASN1ObjectIdentifier> newOids,
+                                   final List<ASN1Encodable> newValues,
+                                   final List<Integer> newTypes) {
+        if (!(val instanceof ASN1String || val instanceof ASN1BitString ||
+              val instanceof ASN1OctetString || val instanceof ASN1UTCTime ||
+              val instanceof ASN1GeneralizedTime || val instanceof ASN1Sequence)) {
+            throw newNameError(runtime, "nested asn1 error");
+        }
+        final Integer type = ASN1.typeId(val);
+        if (type == null) {
+            LOG.warn(runtime, "addType could not resolve type for: " +
+                 val + " (" + val.getClass().getName() + ")");
+        }
+        newOids.add(oid);
+        newValues.add(val);
+        newTypes.add(type);
     }
 
     // replacement for X509DefaultEntryConverter (due BC-FIPS)
-    private static ASN1Primitive convertNameEntryValue(final ASN1ObjectIdentifier oid, final RubyString value, final int type)
+    private static ASN1Primitive convertNameEntryValue(final RubyString value, final int type)
         throws IOException {
         switch (type) {
             case ASN1.BIT_STRING:
@@ -300,17 +317,15 @@ public class X509Name extends RubyObject {
                 return new DERUTCTime(value.asJavaString());
             case ASN1.GRAPHICSTRING:
                 return new DERGraphicString(value.getBytes());
-            //case ASN1.ISO64STRING:
-                //return new DERVisibleString(value.asJavaString());
             case ASN1.GENERALSTRING:
                 return new DERGeneralString(value.asJavaString());
             case ASN1.UNIVERSALSTRING:
                 return new DERUniversalString(value.getBytes());
             case ASN1.BMPSTRING:
                 return new DERBMPString(value.asJavaString());
+            default:
+                return null;
         }
-
-        return defaultConvertedValue(oid, valueAsUTF8(value));
     }
 
     private static String valueAsUTF8(final RubyString value) {
@@ -318,45 +333,27 @@ public class X509Name extends RubyObject {
         return new String(bytes.unsafeBytes(), bytes.getBegin(), bytes.getRealSize(), StandardCharsets.UTF_8);
     }
 
-    // inlined from X509DefaultEntryConverter.getConvertedValue (not available in BC-FIPS)
-    private static ASN1Primitive defaultConvertedValue(final ASN1ObjectIdentifier oid, String value)
-        throws IOException {
-        if (value.length() != 0 && value.charAt(0) == '#') {
-            return ASN1Primitive.fromByteArray(Hex.decodeStrict(value, 1, value.length() - 1));
-        }
-        if (value.length() != 0 && value.charAt(0) == '\\') {
-            value = value.substring(1);
-        }
-        if (BCStyle.EmailAddress.equals(oid) || BCStyle.DC.equals(oid)) {
-            return new DERIA5String(value);
-        }
-        if (BCStyle.DATE_OF_BIRTH.equals(oid)) {
-            return new DERGeneralizedTime(value);
-        }
-        if (BCStyle.C.equals(oid) || BCStyle.SERIALNUMBER.equals(oid) ||
-            BCStyle.DN_QUALIFIER.equals(oid) || BCStyle.TELEPHONE_NUMBER.equals(oid)) {
-            return new DERPrintableString(value);
-        }
-        return new DERUTF8String(value);
-    }
-
+    // MRI: ossl_x509name_initialize
     @Override
     @JRubyMethod(visibility = Visibility.PRIVATE)
     public IRubyObject initialize(ThreadContext context) {
         return this;
     }
 
+    // MRI: ossl_x509name_initialize
     @JRubyMethod(visibility = Visibility.PRIVATE)
     public IRubyObject initialize(ThreadContext context, IRubyObject str_or_dn) {
         return initialize(context, str_or_dn, context.nil);
     }
 
+    // MRI: ossl_x509name_initialize
     @JRubyMethod(visibility = Visibility.PRIVATE)
     public IRubyObject initialize(final ThreadContext context, IRubyObject dn, IRubyObject template) {
         final Ruby runtime = context.runtime;
 
-        if ( dn instanceof RubyArray ) {
-            RubyArray ary = (RubyArray) dn;
+        final IRubyObject aryObj = dn.checkArrayType();
+        if (!aryObj.isNil()) {
+            RubyArray ary = (RubyArray) aryObj;
 
             if (template.isNil()) template = _Name(runtime).getConstant("OBJECT_TYPE_TEMPLATE");
 
@@ -380,65 +377,33 @@ public class X509Name extends RubyObject {
             }
         }
         else {
-            IRubyObject enc = to_der_if_possible(context, dn);
-            fromASN1Sequence( enc.asString().getBytes() );
+            final RubyString enc = to_der_if_possible(context, dn).convertToString();
+            fromASN1Sequence(enc.getBytes());
         }
         return this;
     }
 
-    /*
-    private static void printASN(final ASN1Encodable obj, final StringBuilder out) {
-        printASN(obj, 0, out);
-    }
-
-    private static void printASN(final ASN1Encodable obj, final int indent, final StringBuilder out) {
-        for( int i = 0; i < indent; i++ ) out.append(' ');
-        if ( obj instanceof ASN1Sequence ) {
-            out.append("- Sequence:");
-            for ( Enumeration e = ((ASN1Sequence) obj).getObjects(); e.hasMoreElements(); ) {
-                printASN((ASN1Encodable) e.nextElement(), indent + 1, out);
-            }
-        }
-        else if ( obj instanceof ASN1Set ) {
-            out.append("- Set:");
-            for ( Enumeration e = ((ASN1Set) obj).getObjects(); e.hasMoreElements(); ) {
-                printASN((ASN1Encodable) e.nextElement(), indent + 1, out);
-            }
-        }
-        else {
-            if ( obj instanceof ASN1String ) {
-                out.append("- ").append(obj).
-                    append('=').append( ((ASN1String) obj).getString() ).
-                    append('[').append( obj.getClass().getName() ).append(']');
-            } else {
-                out.append("- ").append(obj).
-                    append('[').append( obj.getClass().getName() ).append(']');
-            }
-        }
-    } */
-
+    // MRI: ossl_x509name_add_entry
     @JRubyMethod(name = "add_entry", rest = true)
     public IRubyObject add_entry(final ThreadContext context, final IRubyObject[] args) {
         final Ruby runtime = context.runtime;
-        if (args.length < 2 || args.length > 3) {
-            throw runtime.newArgumentError(args.length, 2);
+        RubyHash opts = null;
+        int argc = args.length;
+        if (argc > 0 && args[argc - 1] instanceof RubyHash) {
+            opts = (RubyHash) args[argc - 1];
+            argc--;
         }
+        Arity.checkArgumentCount(runtime, argc, 2, 3);
 
         final IRubyObject oid = args[0];
         final IRubyObject value = args[1];
-        IRubyObject type = context.nil;
+        final IRubyObject type = argc == 3 ? args[2] : context.nil;
         int loc = -1;
         int set = 0;
-        if (args.length == 3) {
-            if (args[2] instanceof RubyHash) {
-                final IRubyObject[] options = extractKeywordArgs(context, (RubyHash) args[2], "type", "loc", "set");
-                if (options[0] != RubyBasicObject.UNDEF) type = options[0];
-                if (options[1] != RubyBasicObject.UNDEF) loc = options[1].convertToInteger().getIntValue();
-                if (options[2] != RubyBasicObject.UNDEF) set = options[2].convertToInteger().getIntValue();
-            }
-            else {
-                type = args[2];
-            }
+        if (opts != null) {
+            final IRubyObject[] options = extractKeywordArgs(context, opts, "loc", "set");
+            if (options[0] != RubyBasicObject.UNDEF) loc = RubyNumeric.num2int(options[0]);
+            if (options[1] != RubyBasicObject.UNDEF) set = RubyNumeric.num2int(options[1]);
         }
 
         return addEntry(context, oid, value, type, loc, set);
@@ -449,7 +414,8 @@ public class X509Name extends RubyObject {
                                  IRubyObject type, final int loc, final int set) {
         final Ruby runtime = context.runtime;
 
-        final RubyString oidStr = oid.asString();
+        final RubyString oidStr = oid.convertToString();
+        final RubyString valueStr = value.convertToString();
 
         if ( type.isNil() ) type = getDefaultType(context, oidStr);
 
@@ -460,33 +426,33 @@ public class X509Name extends RubyObject {
         catch (IllegalArgumentException e) {
             throw newNameError(runtime, "invalid field name: " + oidStr, e);
         }
-        // NOTE: won't reach here :
         if ( objectId == null ) throw newNameError(runtime, "invalid field name");
 
-        final int typeInt = type.convertToInteger().getIntValue();
-        if (ASN1.typeClassSafe(typeInt) == null) {
-            throw newNameError(runtime, "invalid type: " + typeInt);
-        }
-
+        final int typeInt = RubyNumeric.num2int(type);
+        final ASN1Primitive converted;
         try {
-            addEntry(objectId, value.asString(), typeInt, loc, set);
+            converted = convertNameEntryValue(valueStr, typeInt);
         }
         catch (RuntimeException | IOException e) {
             LOG.debugStack(runtime, null, e);
-            String msg = e.getMessage(); // X509DefaultEntryConverted: "can't recode value for oid " + oid.getId()
+            String msg = e.getMessage();
             throw newNameError(runtime, msg == null ? "invalid value" : msg, e);
         }
+        if (converted == null) {
+            throw newNameError(runtime, "invalid type: " + typeInt);
+        }
+
+        addEntry(objectId, converted, typeInt, loc, set);
         return this;
     }
 
-    private void addEntry(final ASN1ObjectIdentifier oid, final RubyString value,
-                          final int type, final int loc, final int set) throws IOException {
-        final ASN1Encodable converted = convertNameEntryValue(oid, value, type);
+    private void addEntry(final ASN1ObjectIdentifier oid, final ASN1Encodable converted,
+                          final int type, final int loc, final int set) {
         final int rdnCount = rdnEnds.size();
-        final int index = loc < 0 ? rdnCount : loc;
-        if (index < 0 || index > rdnCount) throw newNameError(getRuntime(), "invalid entry location");
+        // match OpenSSL X509_NAME_add_entry: negative or out-of-range loc appends at end
+        final int index = (loc < 0 || loc > rdnCount) ? rdnCount : loc;
 
-        if (set == 0 || rdnCount == 0) {
+        if (set == 0 || rdnCount == 0 || (set < 0 && index == 0) || (set > 0 && index == rdnCount)) {
             final int entryIndex = index == rdnCount ? oids.size() : rdnStart(index);
             insertEntry(oid, entryIndex, converted, type);
             rdnEnds.add(index, entryIndex + 1);
@@ -494,10 +460,7 @@ public class X509Name extends RubyObject {
             return;
         }
 
-        final int rdnIndex = set < 0 ? (index == rdnCount ? rdnCount - 1 : index - 1) :
-                (index == rdnCount ? rdnCount - 1 : index);
-        if (rdnIndex < 0 || rdnIndex >= rdnCount) throw newNameError(getRuntime(), "invalid entry location");
-
+        final int rdnIndex = set < 0 ? (index == rdnCount ? rdnCount - 1 : index - 1) : index;
         final int entryIndex = set < 0 && index < rdnCount ? rdnStart(rdnIndex) : rdnEnds.get(rdnIndex);
         insertEntry(oid, entryIndex, converted, type);
         incrementRdnEnds(rdnIndex);
@@ -528,35 +491,100 @@ public class X509Name extends RubyObject {
 
     private static IRubyObject getDefaultType(final ThreadContext context,
                                               final IRubyObject oid, final IRubyObject template) {
-        final IRubyObject type = template instanceof RubyHash ?
+        final IRubyObject type = template.getMetaClass() == context.runtime.getHash() ?
                 ((RubyHash) template).op_aref(context, oid) :
                     template.callMethod(context, "[]", oid);
         return type.isNil() ? _Name(context.runtime).getConstant("DEFAULT_OBJECT_TYPE") : type;
     }
 
-    @JRubyMethod(name = "to_s", rest = true)
-    public IRubyObject to_s(IRubyObject[] args) {
-        int flag = 0;
-        if ( args.length > 0 && ! args[0].isNil() ) {
-            flag = RubyNumeric.fix2int( args[0] );
+    // MRI: NUM2ULONG
+    private static long num2ulong(final Ruby runtime, final IRubyObject val) {
+        if (val instanceof RubyFixnum) return ((RubyFixnum) val).getLongValue();
+        final IRubyObject integer;
+        if (val instanceof RubyFloat) {
+            final double d = ((RubyFloat) val).getDoubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d)) {
+                throw runtime.newRangeError("float " + d + " out of range of integer");
+            }
+            integer = RubyNumeric.dbl2ival(runtime, d);
         }
-        final Ruby runtime = getRuntime();
-        return newString(runtime, toFormat(runtime, flag, true).toString().getBytes(StandardCharsets.UTF_8));
+        else {
+            integer = val.convertToInteger();
+        }
+        if (integer instanceof RubyFixnum) return ((RubyFixnum) integer).getLongValue();
+        final BigInteger big = ((RubyBignum) integer).getBigIntegerValue();
+        if (big.compareTo(ULONG_MIN) < 0 || big.compareTo(ULONG_MAX) > 0) {
+            throw runtime.newRangeError("bignum too big to convert into `unsigned long'");
+        }
+        return big.longValue();
     }
 
-    /* Should follow parameters like this:
-    if 0 (COMPAT):
-    irb(main):025:0> x.to_s(OpenSSL::X509::Name::COMPAT)
-    => "CN=ola.bini, O=sweden/streetAddress=sweden, O=sweden/2.5.4.43343=sweden"
-    irb(main):026:0> x.to_s(OpenSSL::X509::Name::ONELINE)
-    => "CN = ola.bini, O = sweden, streetAddress = sweden, O = sweden, 2.5.4.43343 = sweden"
-    irb(main):027:0> x.to_s(OpenSSL::X509::Name::MULTILINE)
-    => "commonName                = ola.bini\norganizationName          = sweden\nstreetAddress             = sweden\norganizationName          = sweden\n2.5.4.43343 = sweden"
-    irb(main):028:0> x.to_s(OpenSSL::X509::Name::RFC2253)
-    => "2.5.4.43343=#0C0673776564656E,O=sweden,streetAddress=sweden,O=sweden,CN=ola.bini"
-    else
-    => /CN=ola.bini/O=sweden/streetAddress=sweden/O=sweden/2.5.4.43343=sweden
-     */
+    // MRI: ossl_x509name_to_s
+    @JRubyMethod(name = "to_s", rest = true)
+    public IRubyObject to_s(IRubyObject[] args) {
+        final Ruby runtime = getRuntime();
+        Arity.checkArgumentCount(runtime, args, 0, 1);
+
+        final StringBuilder formatted;
+        if (args.length == 0 || args[0].isNil()) {
+            formatted = toOneline(runtime);
+        }
+        else {
+            final long flag = num2ulong(runtime, args[0]);
+            if (flag == COMPAT) {
+                formatted = toCompat(runtime);
+            }
+            else {
+                final int format = (int) flag;
+                final int sep = format & XN_FLAG_SEP_MASK;
+                if (sep < XN_FLAG_SEP_COMMA_PLUS || sep > XN_FLAG_SEP_MULTILINE) {
+                    throw newNameError(runtime, "X509_NAME_print_ex");
+                }
+                formatted = toFormat(runtime, format, true);
+            }
+        }
+        return newString(runtime, formatted.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private StringBuilder toOneline(final Ruby runtime) {
+        final StringBuilder str = new StringBuilder(48);
+        for (int i = 0; i < oids.size(); i++) {
+            final ASN1ObjectIdentifier oid = oids.get(i);
+            String oName = name(runtime, oid);
+            if (oName == null) oName = oid.toString();
+            str.append('/').append(oName).append('=');
+            appendValueOpenSSL(str, values.get(i));
+        }
+        return str;
+    }
+
+    // X509_NAME_print: drop leading '/' and replace "/[A-Z]{1,2}=" with ", "
+    private StringBuilder toCompat(final Ruby runtime) {
+        final StringBuilder oneline = toOneline(runtime);
+        final int len = oneline.length();
+        if (len == 0) return oneline;
+
+        final StringBuilder out = new StringBuilder(len);
+        int start = oneline.charAt(0) == '/' ? 1 : 0;
+        for (int i = start; i < len; i++) {
+            if (oneline.charAt(i) == '/' && isCompatSeparator(oneline, i, len)) {
+                out.append(oneline, start, i).append(", ");
+                start = i + 1;
+            }
+        }
+        out.append(oneline, start, len);
+        return out;
+    }
+
+    private static boolean isCompatSeparator(final StringBuilder s, final int slash, final int len) {
+        if (slash + 2 >= len) return false;
+        final char c1 = s.charAt(slash + 1);
+        if (c1 < 'A' || c1 > 'Z') return false;
+        final char c2 = s.charAt(slash + 2);
+        if (c2 == '=') return true;
+        return slash + 3 < len && c2 >= 'A' && c2 <= 'Z' && s.charAt(slash + 3) == '=';
+    }
+
     private StringBuilder toFormat(final Ruby runtime, final int format, final boolean escapeNonAscii) {
         final StringBuilder str = new StringBuilder(48); String sep = "";
         for (int rdn = format == RFC2253 ? rdnEnds.size() - 1 : 0;
@@ -590,7 +618,6 @@ public class X509Name extends RubyObject {
                         str.append(sep).append(oName).append(" = ").append(value);
                         sep = i == end - 1 ? "\n" : "+";
                         break;
-                    case COMPAT:
                     default:
                         str.append('/').append(oName).append('=');
                         appendValueOpenSSL(str, value);
@@ -699,17 +726,20 @@ public class X509Name extends RubyObject {
         return false;
     }
 
+    // MRI: ossl_x509name_to_utf8
     @JRubyMethod
     public IRubyObject to_utf8(ThreadContext context) {
         return newUTF8String(context.runtime, toFormat(context.runtime, RFC2253, false));
     }
 
+    // MRI: ossl_x509name_inspect
     @Override
     @JRubyMethod
     public IRubyObject inspect() {
         return ObjectSupport.inspect(this, toFormat(getRuntime(), RFC2253, false));
     }
 
+    // MRI: ossl_x509name_to_a
     @Override
     @JRubyMethod
     public RubyArray to_a() {
@@ -776,20 +806,37 @@ public class X509Name extends RubyObject {
         builder.addMultiValuedRDN(rdnOids, rdnValues);
     }
 
+    // MRI: ossl_x509name_cmp
     @JRubyMethod(name = { "cmp", "<=>" })
     public IRubyObject cmp(IRubyObject other) {
+        if ( !(other instanceof X509Name) ) {
+            return getRuntime().getNil();
+        }
         if ( equals(other) ) {
             return RubyFixnum.zero( getRuntime() );
         }
-        // TODO: do we really need cmp - if so what order huh?
-        if ( other instanceof X509Name ) {
-            final X509Name that = (X509Name) other;
-            final X500Name thisName = this.getCanonicalX500Name();
-            final X500Name thatName = that.getCanonicalX500Name();
-            int cmp = thisName.toString().compareTo( thatName.toString() );
-            return RubyFixnum.newFixnum( getRuntime(), cmp );
+        final X509Name that = (X509Name) other;
+        final int cmp = compareCanonical(this.getCanonicalX500Name(), that.getCanonicalX500Name());
+        return RubyFixnum.newFixnum( getRuntime(), Integer.signum(cmp) );
+    }
+
+    // match OpenSSL X509_NAME_cmp: compare canonical DER length then unsigned bytes
+    private static int compareCanonical(final X500Name a, final X500Name b) {
+        try {
+            final byte[] encA = a.getEncoded(ASN1Encoding.DER);
+            final byte[] encB = b.getEncoded(ASN1Encoding.DER);
+            if (encA.length != encB.length) {
+                return Integer.compare(encA.length, encB.length);
+            }
+            for (int i = 0; i < encA.length; i++) {
+                final int diff = (encA[i] & 0xff) - (encB[i] & 0xff);
+                if (diff != 0) return diff;
+            }
+            return 0;
         }
-        return getRuntime().getNil();
+        catch (IOException e) {
+            return a.toString().compareTo(b.toString());
+        }
     }
 
     @Override
@@ -817,6 +864,7 @@ public class X509Name extends RubyObject {
         }
     }
 
+    // MRI: ossl_x509name_eql
     @JRubyMethod(name = "eql?")
     public RubyBoolean eql_p(final ThreadContext context, final IRubyObject other) {
         if ( ! (other instanceof X509Name) ) return getRuntime().getFalse();
@@ -828,6 +876,7 @@ public class X509Name extends RubyObject {
         return eql_p(getRuntime().getCurrentContext(), obj);
     }
 
+    // MRI: ossl_x509name_hash
     @Override
     @JRubyMethod
     public RubyFixnum hash() {
@@ -844,6 +893,7 @@ public class X509Name extends RubyObject {
         return getRuntime().newFixnum(hash);
     }
 
+    // MRI: ossl_x509name_hash_old
     @JRubyMethod
     public RubyFixnum hash_old() {
         long hash;
@@ -859,6 +909,7 @@ public class X509Name extends RubyObject {
         return getRuntime().newFixnum( hash );
     }
 
+    // MRI: ossl_x509name_to_der
     @JRubyMethod
     public RubyString to_der(final ThreadContext context) {
         final Ruby runtime = context.runtime;
@@ -887,10 +938,15 @@ public class X509Name extends RubyObject {
         }
     }
 
+    // MRI: ossl_x509name_initialize_copy
     @Override
     @JRubyMethod(name = "initialize_copy", visibility = Visibility.PRIVATE)
     public IRubyObject initialize_copy(final IRubyObject original) {
-        super.initialize_copy(original);
+        checkFrozen();
+        if (this == original) return this;
+        if (!(original instanceof X509Name)) {
+            throw getRuntime().newTypeError(original, _Name(getRuntime()));
+        }
         final X509Name name = (X509Name) original;
         oids.clear(); oids.addAll(name.oids);
         values.clear(); values.addAll(name.values);
@@ -899,32 +955,6 @@ public class X509Name extends RubyObject {
         this.name = null;
         this.canonicalName = null;
         return this;
-    }
-
-    private ASN1Primitive convert(ASN1ObjectIdentifier oid, String value, int type) {
-        final Class<? extends ASN1Encodable> clazz = ASN1.typeClass(type);
-        try {
-            if ( clazz != null ) {
-                Constructor<?> ctor = clazz.getConstructor(String.class);
-                if (null != ctor) {
-                    return (ASN1Primitive) ctor.newInstance(new Object[] { value });
-                }
-            }
-            return defaultConvertedValue(oid, value);
-        }
-        catch (NoSuchMethodException | InstantiationException | IllegalAccessException e) {
-            throw newNameError(getRuntime(), e);
-        }
-        catch (InvocationTargetException e) {
-            throw newNameError(getRuntime(), e.getTargetException());
-        }
-        catch (IllegalArgumentException e) {
-            throw newNameError(getRuntime(), e);
-        }
-        catch (Exception e) {
-            LOG.debugStack(getRuntime(), null, e);
-            throw newNameError(getRuntime(), e);
-        }
     }
 
     @Override

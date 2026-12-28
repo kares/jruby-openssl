@@ -253,6 +253,193 @@ class TestX509Request < TestCase
     assert_match(/\(none\)/, text)
   end
 
+  def test_initialize_input_validation
+    setup!
+    assert_raise(TypeError) { OpenSSL::X509::Request.new(1) }
+    assert_raise(TypeError) { OpenSSL::X509::Request.new(nil) }
+    assert_raise(ArgumentError) { OpenSSL::X509::Request.new(1, 2) }
+    assert_raise(OpenSSL::X509::RequestError) { OpenSSL::X509::Request.new('') }
+    assert_raise(OpenSSL::X509::RequestError) { OpenSSL::X509::Request.new('not a csr') }
+
+    req = issue_csr(0, @dn, @rsa2048, 'SHA256')
+    attr = OpenSSL::X509::Attribute.new('extReq', OpenSSL::ASN1::Set([]))
+    req.add_attribute(attr)
+    req.sign(@rsa2048, 'SHA256')
+
+    to_str_obj = Object.new
+    der = req.to_der
+    to_str_obj.define_singleton_method(:to_str) { der }
+    assert_equal der, OpenSSL::X509::Request.new(to_str_obj).to_der
+
+    to_der_obj = Object.new
+    to_der_obj.define_singleton_method(:to_der) { der }
+    assert_equal der, OpenSSL::X509::Request.new(to_der_obj).to_der
+
+    bad_der_obj = Object.new
+    bad_der_obj.define_singleton_method(:to_der) { 1 }
+    assert_raise(TypeError) { OpenSSL::X509::Request.new(bad_der_obj) }
+
+    # failed re-initialize preserves existing state
+    assert_raise(OpenSSL::X509::RequestError) { req.send(:initialize, 'garbage') }
+    assert_equal @dn, req.subject
+    assert_equal 1, req.attributes.size
+    assert_equal true, req.verify(@rsa2048)
+
+    # successful re-initialize replaces attributes instead of appending
+    req.send(:initialize, der)
+    assert_equal 1, req.attributes.size
+
+    frozen = OpenSSL::X509::Request.new.freeze
+    assert_raise(FrozenError) { frozen.send(:initialize) }
+    assert_raise(FrozenError) { frozen.send(:initialize, der) }
+  end
+
+  def test_initialize_copy_validation
+    setup!
+    req = issue_csr(0, @dn, @rsa2048, 'SHA256')
+    assert_raise(TypeError) { req.send(:initialize_copy, 1) }
+    assert_raise(TypeError) { req.send(:initialize_copy, nil) }
+
+    frozen = OpenSSL::X509::Request.new.freeze
+    assert_raise(FrozenError) { frozen.send(:initialize_copy, frozen) }
+    assert_raise(FrozenError) { frozen.send(:initialize_copy, req) }
+
+    copy = req.dup
+    assert_equal true, copy.verify(@rsa2048)
+    copy.subject = OpenSSL::X509::Name.parse('/CN=changed')
+    assert_equal false, copy.verify(@rsa2048)
+    assert_equal true, req.verify(@rsa2048)
+    assert_equal @dn, req.subject
+
+    ed = OpenSSL::PKey.generate_key('ED25519')
+    ed_req = OpenSSL::X509::Request.new
+    ed_req.version = 0
+    ed_req.subject = @dn
+    ed_req.public_key = ed
+    ed_req.sign(ed, nil)
+    ed_copy = ed_req.dup
+    assert_equal true, ed_copy.verify(ed)
+    assert_equal ed_req.to_der, ed_copy.to_der
+
+    if defined?(JRUBY_VERSION)
+      empty = OpenSSL::X509::Request.new
+      empty_copy = empty.dup
+      empty_copy.subject = @dn
+      assert_equal '', empty.subject.to_s
+    end
+  end
+
+  def test_accessor_validation
+    setup!
+    [OpenSSL::X509::Request.new, OpenSSL::X509::Request.allocate].each do |req|
+      assert_equal(-1, req.version)
+      assert_kind_of OpenSSL::X509::Name, req.subject
+      assert_equal '', req.subject.to_s
+      assert_equal [], req.attributes
+      assert_equal 'NULL', req.signature_algorithm
+      assert_raise(OpenSSL::X509::RequestError) { req.public_key }
+      assert_raise(OpenSSL::X509::RequestError) { req.to_der }
+      assert_raise(OpenSSL::X509::RequestError) { req.to_pem }
+      assert_raise(OpenSSL::X509::RequestError) { req.to_s }
+      assert_match(/Certificate Request:/, req.to_text)
+    end
+
+    req = OpenSSL::X509::Request.new
+    assert_equal 0, req.send(:version=, 0)
+    assert_equal 0, req.version
+    assert_equal 0.5, req.send(:version=, 0.5)
+    assert_equal 0, req.version
+    assert_raise(OpenSSL::X509::RequestError) { req.version = -1 }
+    assert_raise(TypeError) { req.version = '0' }
+    assert_raise(TypeError) { req.version = nil }
+    assert_raise(RangeError) { req.version = 2**100 }
+
+    assert_raise(TypeError) { req.subject = 1 }
+    assert_raise(TypeError) { req.subject = nil }
+    assert_raise(TypeError) { req.subject = '/CN=bad' }
+
+    name = OpenSSL::X509::Name.parse('/CN=orig')
+    req.subject = name
+    name.add_entry('O', 'mutated')
+    assert_equal '/CN=orig', req.subject.to_s
+    req.subject.add_entry('OU', 'also-mutated')
+    assert_equal '/CN=orig', req.subject.to_s
+
+    assert_raise(TypeError) { req.public_key = 1 }
+    assert_raise(TypeError) { req.public_key = nil }
+    assert_raise(TypeError) { req.public_key = 'key' }
+    assert_raise(TypeError) { req.public_key = OpenSSL::PKey::EC.generate('prime256v1').public_key }
+    assert_raise(OpenSSL::X509::RequestError) { req.public_key = OpenSSL::PKey::RSA.new }
+
+    req.public_key = @rsa2048
+    assert_equal false, req.public_key.private? if defined?(JRUBY_VERSION)
+    assert_no_match(/privateExponent|Private-Key/i, req.to_text)
+  end
+
+  def test_attributes_validation
+    req = OpenSSL::X509::Request.new
+    attr = OpenSSL::X509::Attribute.new('extReq', OpenSSL::ASN1::Set([]))
+    req.add_attribute(attr)
+
+    assert_raise(TypeError) { req.attributes = 1 }
+    assert_raise(TypeError) { req.attributes = nil }
+    assert_raise(TypeError) { req.attributes = [1] }
+    assert_raise(TypeError) { req.attributes = [attr, 1] }
+    assert_raise(TypeError) { req.attributes = [OpenSSL::X509::Attribute.allocate, 1] }
+    assert_equal 1, req.attributes.size
+
+    assert_raise(TypeError) { req.add_attribute(1) }
+    assert_raise(TypeError) { req.add_attribute(nil) }
+    assert_raise(OpenSSL::X509::RequestError) { req.add_attribute(OpenSSL::X509::Attribute.allocate) }
+    assert_equal 1, req.attributes.size
+
+    # copy isolation on setter and getter
+    attr.oid = 'msExtReq'
+    assert_equal 'extReq', req.attributes.first.oid
+    req.attributes.first.oid = 'msExtReq'
+    assert_equal 'extReq', req.attributes.first.oid
+
+    assert_raise(OpenSSL::X509::RequestError) { req.attributes = [OpenSSL::X509::Attribute.allocate] }
+    assert_equal 1, req.attributes.size if defined?(JRUBY_VERSION)
+  end
+
+  def test_sign_and_verify_validation
+    setup!
+    req = OpenSSL::X509::Request.new
+    req.version = 0
+    req.subject = @dn
+    req.public_key = @rsa2048.public_key
+
+    assert_raise(TypeError) { req.sign(1, 'SHA256') }
+    assert_raise(TypeError) { req.sign(nil, 'SHA256') }
+    assert_raise(ArgumentError) { req.sign(@rsa2048.public_key, 'SHA256') }
+    assert_raise(TypeError) { req.sign(@rsa2048, 1) }
+    assert_raise(TypeError) { req.sign(@rsa2048, :SHA256) }
+
+    assert_raise(OpenSSL::X509::RequestError) { OpenSSL::X509::Request.new.sign(@rsa2048, 'SHA256') }
+    assert_raise(OpenSSL::X509::RequestError) { OpenSSL::X509::Request.new.verify(@rsa2048) }
+    assert_raise(OpenSSL::X509::RequestError) { req.verify(@rsa2048) }
+
+    # signing with public_key only (no subject) succeeds
+    pubkey_only = OpenSSL::X509::Request.new
+    pubkey_only.version = 0
+    pubkey_only.public_key = @rsa2048.public_key
+    pubkey_only.sign(@rsa2048, 'SHA256')
+    assert_equal true, pubkey_only.verify(@rsa2048)
+
+    req.sign(@rsa2048, 'SHA256')
+    assert_equal true, req.verify(@rsa2048)
+    assert_equal false, req.verify(OpenSSL::PKey::RSA.new)
+
+    assert_raise(TypeError) { req.verify(1) }
+    assert_raise(TypeError) { req.verify(nil) }
+    assert_raise(TypeError) { req.verify(OpenSSL::PKey::EC.generate('prime256v1').public_key) }
+
+    # failed re-sign preserves existing signed state
+    assert_raise(ArgumentError) { req.sign(@rsa2048.public_key, 'SHA256') }
+    assert_equal true, req.verify(@rsa2048)
+  end
+
   private
 
   def issue_csr(ver, dn, key, digest)

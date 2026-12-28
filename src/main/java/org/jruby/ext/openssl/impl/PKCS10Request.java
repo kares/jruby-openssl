@@ -136,6 +136,10 @@ public class PKCS10Request {
         return sign(privateKey, new DefaultSignatureAlgorithmIdentifierFinder().find(sigAlg));
     }
 
+    public boolean isSigned() {
+        return signedRequest != null;
+    }
+
     // verify
 
     public boolean verify(final PublicKey publicKey) throws InvalidKeyException {
@@ -369,7 +373,7 @@ public class PKCS10Request {
                 return signature.verify( expected );
             }
             catch (SignatureException e) {
-                throw new RuntimeException("Could not verify signature: " + e);
+                return false;
             }
         }
     }

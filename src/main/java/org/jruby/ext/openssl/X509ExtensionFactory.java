@@ -82,8 +82,10 @@ public class X509ExtensionFactory extends RubyObject {
 
     public X509ExtensionFactory(Ruby runtime, RubyClass type) {
         super(runtime, type);
+        setInstanceVariable("@config", runtime.getNil());
     }
 
+    // MRI: ossl_x509extfactory_initialize
     @JRubyMethod(rest = true, visibility = Visibility.PRIVATE)
     public IRubyObject initialize(final IRubyObject[] args, final Block unusedBlock) {
         Arity.checkArgumentCount(getRuntime(), args, 0, 4);
@@ -102,53 +104,82 @@ public class X509ExtensionFactory extends RubyObject {
         return this;
     }
 
-    @JRubyMethod(name = "issuer_certificate")
-    public IRubyObject issuer_cert() {
-        return getInstanceVariable("@issuer_certificate");
+    private IRubyObject getInstanceVariableOrNil(final ThreadContext context, final String name) {
+        final IRubyObject value = getInstanceVariable(name);
+        return value == null ? context.nil : value;
     }
 
+    @JRubyMethod(name = "issuer_certificate")
+    public IRubyObject issuer_cert(final ThreadContext context) {
+        return getInstanceVariableOrNil(context, "@issuer_certificate");
+    }
+
+    // MRI: ossl_x509extfactory_set_issuer_cert
     @JRubyMethod(name = "issuer_certificate=")
     public IRubyObject set_issuer_cert(IRubyObject arg) {
+        checkFrozen();
+        final Ruby runtime = getRuntime();
+        if (!(arg instanceof X509Cert)) {
+            throw runtime.newTypeError(arg, X509Cert._Certificate(runtime));
+        }
         setInstanceVariable("@issuer_certificate", arg);
         return arg;
     }
 
     @JRubyMethod(name = "subject_certificate")
-    public IRubyObject subject_cert() {
-        return getInstanceVariable("@subject_certificate");
+    public IRubyObject subject_cert(final ThreadContext context) {
+        return getInstanceVariableOrNil(context, "@subject_certificate");
     }
 
+    // MRI: ossl_x509extfactory_set_subject_cert
     @JRubyMethod(name = "subject_certificate=")
     public IRubyObject set_subject_cert(IRubyObject arg) {
+        checkFrozen();
+        final Ruby runtime = getRuntime();
+        if (!(arg instanceof X509Cert)) {
+            throw runtime.newTypeError(arg, X509Cert._Certificate(runtime));
+        }
         setInstanceVariable("@subject_certificate", arg);
         return arg;
     }
 
     @JRubyMethod(name = "subject_request")
-    public IRubyObject subject_req() {
-        return getInstanceVariable("@subject_request");
+    public IRubyObject subject_req(final ThreadContext context) {
+        return getInstanceVariableOrNil(context, "@subject_request");
     }
 
+    // MRI: ossl_x509extfactory_set_subject_req
     @JRubyMethod(name = "subject_request=")
     public IRubyObject set_subject_req(IRubyObject arg) {
+        checkFrozen();
+        final Ruby runtime = getRuntime();
+        if (!(arg instanceof X509Request)) {
+            throw runtime.newTypeError(arg, X509Request._Request(runtime));
+        }
         setInstanceVariable("@subject_request", arg);
         return arg;
     }
 
     @JRubyMethod(name = "crl")
-    public IRubyObject crl() {
-        return getInstanceVariable("@crl");
+    public IRubyObject crl(final ThreadContext context) {
+        return getInstanceVariableOrNil(context, "@crl");
     }
 
+    // MRI: ossl_x509extfactory_set_crl
     @JRubyMethod(name = "crl=")
     public IRubyObject set_crl(IRubyObject arg) {
+        checkFrozen();
+        final Ruby runtime = getRuntime();
+        if (!(arg instanceof X509CRL)) {
+            throw runtime.newTypeError(arg, X509CRL._CRL(runtime));
+        }
         setInstanceVariable("@crl", arg);
         return arg;
     }
 
     @JRubyMethod(name = "config")
-    public IRubyObject config() {
-        return getInstanceVariable("@config");
+    public IRubyObject config(final ThreadContext context) {
+        return getInstanceVariableOrNil(context, "@config");
     }
 
     @JRubyMethod(name = "config=")
@@ -157,6 +188,7 @@ public class X509ExtensionFactory extends RubyObject {
         return arg;
     }
 
+    // MRI: ossl_x509extfactory_create_ext
     @JRubyMethod(rest = true)
     public IRubyObject create_ext(final ThreadContext context, final IRubyObject... args) {
         final Ruby runtime = context.runtime;
@@ -176,6 +208,9 @@ public class X509ExtensionFactory extends RubyObject {
         final Ruby runtime = context.runtime;
         String valuex = value.convertToString().toString(); // as MRI: value is converted before oid
         final String oidString = oid.convertToString().toString();
+        if (valuex.indexOf('\0') >= 0) { // prevent NUL injection into generated extensions
+            throw runtime.newArgumentError("string contains null byte");
+        }
         final ASN1ObjectIdentifier objectId;
         try {
             objectId = ASN1.getObjectID(runtime, oidString);
@@ -525,16 +560,18 @@ public class X509ExtensionFactory extends RubyObject {
         for ( int i = 0; i<values.length; i++ ) {
             final String value = values[i];
             if ( value.startsWith("keyid") ) { // keyid[:always]
-                ASN1Encodable publicKeyIdentifier = new DEROctetString(issuerPublicKeyIdentifier(context));
+                final IRubyObject issuerKey = requireIssuerCert(context.runtime).public_key(context);
+                ASN1Encodable publicKeyIdentifier = new DEROctetString(publicKeyIdentifier(context, issuerKey));
                 vec.add(new DERTaggedObject(false, 0, publicKeyIdentifier));
 
                 if ( i < values.length - 1 && !"issuer:always".equals(values[i + 1]) ) break;
             }
             if ( value.startsWith("issuer") ) { // issuer[:always]
-                GeneralName issuerName = new GeneralName(authorityCertIssuer(context));
+                final X509Cert issuerCert = requireIssuerCert(context.runtime);
+                GeneralName issuerName = new GeneralName(issuerCert.getIssuer().getX500Name());
                 vec.add(new DERTaggedObject(false, 1, new GeneralNames(issuerName)));
 
-                BigInteger issuerSerial = getIssuerSerialNumber(context);
+                BigInteger issuerSerial = issuerCert.getSerial();
                 if ( issuerSerial != null ) {
                     vec.add(new DERTaggedObject(false, 2, new ASN1Integer(issuerSerial)));
                 }
@@ -546,10 +583,6 @@ public class X509ExtensionFactory extends RubyObject {
 
     private byte[] subjectPublicKeyIdentifier(final ThreadContext context) {
         return publicKeyIdentifier(context, getSubjectPublicKey(context));
-    }
-
-    private byte[] issuerPublicKeyIdentifier(final ThreadContext context) {
-        return publicKeyIdentifier(context, getIssuerPublicKey(context));
     }
 
     private byte[] publicKeyIdentifier(final ThreadContext context, final IRubyObject pkey) {
@@ -573,44 +606,23 @@ public class X509ExtensionFactory extends RubyObject {
         return getSHA1Digest(runtime, encoded);
     }
 
+    private X509Cert requireIssuerCert(final Ruby runtime) {
+        final IRubyObject cert = getInstanceVariable("@issuer_certificate");
+        if ( cert instanceof X509Cert ) return (X509Cert) cert;
+        throw newExtensionError(runtime, "no issuer certificate");
+    }
+
     private IRubyObject getSubjectPublicKey(final ThreadContext context) {
-        return certPublicKey(context, subject_cert());
-    }
-
-    private IRubyObject getIssuerPublicKey(final ThreadContext context) {
-        return certPublicKey(context, issuer_cert());
-    }
-
-    private IRubyObject certPublicKey(final ThreadContext context, final IRubyObject cert) {
+        final IRubyObject cert = getInstanceVariable("@subject_certificate");
         if ( cert instanceof X509Cert ) {
             return ((X509Cert) cert).public_key(context);
         }
-        return cert.callMethod(context, "public_key");
-    }
-
-    private X500Name authorityCertIssuer(final ThreadContext context) {
-        IRubyObject issuer = getIssuer(context);
-        if ( issuer instanceof X509Name ) {
-            return ((X509Name) issuer).getX500Name();
+        final IRubyObject req = getInstanceVariable("@subject_request");
+        if ( req instanceof X509Request ) {
+            final PKey pkey = ((X509Request) req).getPublicKey();
+            if ( pkey != null ) return pkey;
         }
-        throw new UnsupportedOperationException("authorityCertIssuer");
-    }
-
-    private IRubyObject getIssuer(final ThreadContext context) {
-        IRubyObject issuer_cert = issuer_cert();
-        if ( issuer_cert instanceof X509Cert ) {
-            return ((X509Cert) issuer_cert).getIssuer();
-        }
-        return issuer_cert.callMethod(context, "issuer");
-    }
-
-    private BigInteger getIssuerSerialNumber(final ThreadContext context) {
-        IRubyObject issuer_cert = issuer_cert();
-        if ( issuer_cert instanceof X509Cert ) {
-            return ((X509Cert) issuer_cert).getSerial();
-        }
-        IRubyObject serial = issuer_cert.callMethod(context, "serial");
-        return serial.isNil() ? null : ((BN) serial).getValue();
+        throw newExtensionError(context.runtime, "no subject certificate or request");
     }
 
     private static byte[] getSHA1Digest(Ruby runtime, ByteList bytes) {
@@ -627,7 +639,7 @@ public class X509ExtensionFactory extends RubyObject {
     private ASN1Encodable parseIssuerAltName(final ThreadContext context, final String valuex)
         throws IOException {
         if ( valuex.startsWith("issuer:copy") ) {
-            RubyArray exts = (RubyArray) issuer_cert().callMethod(context, "extensions");
+            RubyArray exts = requireIssuerCert(context.runtime).extensions();
             for ( int i = 0; i < exts.size(); i++ ) {
                 X509Extension ext = (X509Extension) exts.entry(i);
                 final String oid = ext.getRealObjectID().getId();
@@ -892,8 +904,8 @@ public class X509ExtensionFactory extends RubyObject {
     }
 
     private IRubyObject getConfigValue(final ThreadContext context, final String key) {
-        final IRubyObject config = config();
-        if (config == null || config.isNil()) { // TODO: support fallback to DEFAULT_CONFIG
+        final IRubyObject config = config(context);
+        if (config.isNil()) { // TODO: support fallback to DEFAULT_CONFIG
             return null;
         }
         return config.callMethod(context, "[]", newString(context.runtime, key));

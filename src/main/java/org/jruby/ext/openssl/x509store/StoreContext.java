@@ -791,7 +791,7 @@ public class StoreContext {
          * typically the content of the peer's certificate message) so can make
          * multiple passes over it, while free to remove elements as we go.
          */
-        LinkedList<X509AuxCertificate> sktmp = untrusted != null ? new LinkedList<>(untrusted) : null;
+        List<X509AuxCertificate> sktmp = untrusted != null ? new ArrayList<>(untrusted) : null;
 
         depth = getParam().depth;
 

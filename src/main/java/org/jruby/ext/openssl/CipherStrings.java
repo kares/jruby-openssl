@@ -667,7 +667,7 @@ public class CipherStrings {
 
     static Collection<Def> matchingCiphers(final String cipherString, final String[] all,
         final boolean setSuite) {
-        final List<Def> matchedList = new LinkedList<Def>();
+        final List<Def> matchedList = new ArrayList<>();
         Set<Def> removed = null;
 
         /*

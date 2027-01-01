@@ -168,6 +168,38 @@ profile id: 'release' do
   end
 end
 
+profile id: 'error-prone' do # -Perror-prone (requires JDK 21+)
+  properties 'error-prone.version' => '2.54.0'
+
+  plugin :enforcer, '3.5.0' do
+    execute_goal 'enforce', id: 'enforce-java-version-error-prone',
+                 rules: { requireJavaVersion: { version: '[21,)' } }
+  end
+
+  plugin :compiler, '3.15.0',
+         fork: true,
+         compilerArgs: [
+           '-XDcompilePolicy=simple',
+           '--should-stop=ifError=FLOW',
+           '-Xplugin:ErrorProne',
+           '-XDaddTypeAnnotationsToSymbol=true',
+           '-J--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED',
+           '-J--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED',
+           '-J--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED',
+           '-J--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED',
+           '-J--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED',
+           '-J--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED',
+           '-J--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED',
+           '-J--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED',
+           '-J--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED',
+           '-J--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED'
+         ],
+         annotationProcessorPaths: [
+           { groupId: 'com.google.errorprone', artifactId: 'error_prone_core', version: '${error-prone.version}' },
+           { groupId: 'org.jruby', artifactId: 'jruby-core', version: jruby_compile_compat }
+         ]
+end
+
 # packages everything (lib/ included) into a self-contained jruby-openssl.jar
 # and deploys it as a plain (non-gem) Maven artifact under org.jruby.openssl
 profile id: 'jar-release' do

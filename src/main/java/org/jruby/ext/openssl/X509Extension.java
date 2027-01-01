@@ -147,19 +147,19 @@ public class X509Extension extends RubyObject {
         return new X509Extension[] { newExtension(runtime, objectId, value, critical) };
     }
 
-    static X509Extension newExtension(final Ruby runtime, ASN1ObjectIdentifier objectId,
+    static X509Extension newExtension(final Ruby runtime, ASN1ObjectIdentifier objectID,
         final ASN1Encodable value, final boolean critical) {
         X509Extension ext = new X509Extension(runtime, _Extension(runtime));
-        ext.setRealObjectID(objectId);
+        ext.setRealObjectID(objectID);
         ext.setRealValue(value);
         ext.setRealCritical(critical);
         return ext;
     }
 
-    static X509Extension newExtension(final Ruby runtime, ASN1ObjectIdentifier objectId,
+    static X509Extension newExtension(final Ruby runtime, ASN1ObjectIdentifier objectID,
         final Extension extension) {
         X509Extension ext = new X509Extension(runtime, _Extension(runtime));
-        ext.setRealObjectID(objectId);
+        ext.setRealObjectID(objectID);
         ext.setRealValue(extension.getParsedValue());
         ext.setRealCritical(extension.isCritical());
         return ext;
@@ -290,6 +290,7 @@ public class X509Extension extends RubyObject {
 
     @JRubyMethod(visibility = Visibility.PRIVATE)
     @Override
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(final IRubyObject original) {
         if (this == original) return this;
         checkFrozen();
@@ -847,10 +848,12 @@ public class X509Extension extends RubyObject {
             if ( ! tagged ) out.append('e').append('m').append('a').append('i').append('l').
                 append(':');
             tagged = true;
+            // fall through
         case GeneralName.dNSName:
             if ( ! tagged ) out.append('D').append('N').append('S').
                 append(':');
             tagged = true;
+            // fall through
         case GeneralName.uniformResourceIdentifier:
             if ( ! tagged ) out.append('U').append('R').append('I').
                 append(':');
@@ -913,6 +916,7 @@ public class X509Extension extends RubyObject {
             out.append('R').append('I').append('D').
                 append(':');
             //tagged = true;
+            // fall through
         default:
             out.append( ByteList.plain( obj.toString() ) );
         }
@@ -1085,6 +1089,7 @@ public class X509Extension extends RubyObject {
         return equalImpl(context.runtime, obj);
     }
 
+    @SuppressWarnings("ReferenceEquality")
     private IRubyObject equalImpl(final Ruby runtime, IRubyObject obj) {
         if (this == obj) return runtime.getTrue();
         if (obj instanceof X509Extension) {

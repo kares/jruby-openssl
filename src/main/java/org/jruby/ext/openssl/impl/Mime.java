@@ -28,6 +28,7 @@
 package org.jruby.ext.openssl.impl;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -98,13 +99,13 @@ public interface Mime {
                 end = stripEnd(buffer, start, end);
 
                 try {
-                    return new String(buffer, start, end-start, "ISO8859-1");
+                    return new String(buffer, start, end-start, StandardCharsets.ISO_8859_1);
                 } catch(Exception e) {
                     return null;
                 }
             }
 
-            public void mimeDebug(String str) {
+            void mimeDebug(String str) {
                 //                System.err.println(str);
             }
 

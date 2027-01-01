@@ -27,6 +27,7 @@
  ***** END LICENSE BLOCK *****/
 package org.jruby.ext.openssl;
 
+import java.util.Locale;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
@@ -184,6 +185,7 @@ public class PKeyRSA extends PKey {
 
     @JRubyMethod(visibility = Visibility.PRIVATE)
     @Override
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(final IRubyObject original) {
         if (this == original) return this;
         checkFrozen();
@@ -636,7 +638,7 @@ public class PKeyRSA extends PKey {
     }
 
     private static ASN1ObjectIdentifier osslNameToCipherOid(final String osslName) {
-        switch (osslName.toUpperCase()) {
+        switch (osslName.toUpperCase(Locale.ROOT)) {
             case "AES-128-CBC": return NISTObjectIdentifiers.id_aes128_CBC;
             case "AES-192-CBC": return NISTObjectIdentifiers.id_aes192_CBC;
             case "AES-256-CBC": return NISTObjectIdentifiers.id_aes256_CBC;
@@ -1015,7 +1017,7 @@ public class PKeyRSA extends PKey {
     }
 
     private static AlgorithmIdentifier getDigestAlgId(String digestAlg) {
-        String upper = digestAlg.toUpperCase().replace("-", "");
+        String upper = digestAlg.toUpperCase(Locale.ROOT).replace("-", "");
         ASN1ObjectIdentifier oid;
         switch (upper) {
             case "SHA1": case "SHA":   oid = new ASN1ObjectIdentifier("1.3.14.3.2.26"); break;
@@ -1030,7 +1032,7 @@ public class PKeyRSA extends PKey {
     }
 
     public static int getDigestLength(String digestAlg) {
-        String upper = digestAlg.toUpperCase().replace("-", "");
+        String upper = digestAlg.toUpperCase(Locale.ROOT).replace("-", "");
         switch (upper) {
             case "SHA1": case "SHA": return 20;
             case "SHA224":           return 28;
@@ -1042,7 +1044,7 @@ public class PKeyRSA extends PKey {
     }
 
     public static String getJcaDigestName(final String digestAlg) {
-        String upper = digestAlg.toUpperCase().replace("-", "");
+        String upper = digestAlg.toUpperCase(Locale.ROOT).replace("-", "");
         switch (upper) {
             case "SHA1": case "SHA": return "SHA-1";
             case "SHA224":           return "SHA-224";

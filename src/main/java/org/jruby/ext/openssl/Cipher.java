@@ -27,6 +27,7 @@
  ***** END LICENSE BLOCK *****/
 package org.jruby.ext.openssl;
 
+import java.util.Locale;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
@@ -149,7 +150,7 @@ public class Cipher extends RubyObject {
         }
         for ( final String cipher : ciphers ) { // than lower-case OpenSSL compatibility
             if ( ! checkCipherAllowed(cipher) ) continue;
-            result.append( runtime.newString(cipher.toLowerCase()) );
+            result.append( runtime.newString(cipher.toLowerCase(Locale.ROOT)) );
         }
         return result;
     }
@@ -165,7 +166,7 @@ public class Cipher extends RubyObject {
     }
 
     public static boolean isSupportedCipher(final String name) {
-        final String osslName = name.toUpperCase();
+        final String osslName = name.toUpperCase(Locale.ROOT);
         //
         if ( Algorithm.AllSupportedCiphers.CIPHERS_MAP.get( osslName ) != null ) {
             return true;
@@ -407,6 +408,7 @@ public class Cipher extends RubyObject {
         }
 
         @Deprecated
+        @SuppressWarnings("InlineMeSuggester")
         public static String jsseToOssl(final String cipherName, final int keyLength) {
             return javaToOssl(cipherName, keyLength);
         }
@@ -441,7 +443,7 @@ public class Cipher extends RubyObject {
             return cryptoBase + '-' + cryptoVersion + '-' + cryptoMode;
         }
 
-        static Algorithm osslToJava(final String osslName) {
+        public static Algorithm osslToJava(final String osslName) {
             return osslToJava(osslName, null); // assume PKCS5Padding
         }
 
@@ -495,8 +497,8 @@ public class Cipher extends RubyObject {
                 }
             }
 
-            cryptoBase = cryptoBase.toUpperCase(); // allways upper e.g. "AES"
-            if ( cryptoMode != null ) cryptoMode = cryptoMode.toUpperCase();
+            cryptoBase = cryptoBase.toUpperCase(Locale.ROOT); // allways upper e.g. "AES"
+            if ( cryptoMode != null ) cryptoMode = cryptoMode.toUpperCase(Locale.ROOT);
 
             boolean realNameSet = false; boolean setDefaultCryptoMode = true;
 
@@ -609,7 +611,7 @@ public class Cipher extends RubyObject {
             return defaultPadding; // "PKCS5Padding"; // default
         }
 
-        String getRealName() {
+        public String getRealName() {
             if ( realName != null ) {
                 if ( realNameNeedsPadding ) {
                     final String padding = getPadding();
@@ -662,7 +664,9 @@ public class Cipher extends RubyObject {
                 final int blockSize = SecurityHelper.getCipher(getRealName()).getBlockSize();
                 if ( blockSize > 0 ) return blockSize;
             }
-            catch (GeneralSecurityException e) { }
+            catch (GeneralSecurityException e) {
+                // fall back to default 8-byte block size
+            }
             return 8;
         }
 
@@ -694,7 +698,9 @@ public class Cipher extends RubyObject {
                         int maxLen = javax.crypto.Cipher.getMaxAllowedKeyLength(name) / 8;
                         if (maxLen < keyLen) keyLen = maxLen;
                     }
-                    catch (NoSuchAlgorithmException e) { }
+                    catch (NoSuchAlgorithmException e) {
+                        // keep default 16-byte key length
+                    }
                 }
             }
 
@@ -796,6 +802,7 @@ public class Cipher extends RubyObject {
 
     @Override
     @JRubyMethod(required = 1, visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(final IRubyObject obj) {
         if ( this == obj ) return this;
 
@@ -993,7 +1000,7 @@ public class Cipher extends RubyObject {
         // ID and set SN. We don't check 'name' is allowed as a LN in ASN.1 for
         // the possibility of JCE specific algorithm so just do upperCase here
         // for OpenSSL compatibility.
-        this.name = name.toUpperCase();
+        this.name = name.toUpperCase(Locale.ROOT);
         this.padding = padding;
 
         final Algorithm alg = Algorithm.osslToJava(this.name, this.padding);

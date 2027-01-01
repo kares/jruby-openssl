@@ -87,7 +87,7 @@ public class Envelope {
     /**
      * Set the <code>EncData</code> value.
      *
-     * @param newEncContent The new EncContent value.
+     * @param newEncData The new EncData value.
      */
     public final void setEncData(final EncContent newEncData) {
         this.encData = newEncData;

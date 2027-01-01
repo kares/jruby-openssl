@@ -27,6 +27,7 @@
  ***** END LICENSE BLOCK *****/
 package org.jruby.ext.openssl;
 
+import java.util.Locale;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.security.PublicKey;
@@ -108,8 +109,9 @@ public class NetscapeSPKI extends RubyObject {
         try {
             b = Base64.decode(b, 0, b.length, Base64.NO_OPTIONS);
         }
-        catch (IOException ignored) { }
-        catch (IllegalArgumentException ignored) { }
+        catch (IOException | IllegalArgumentException ignored) {
+            // not base64, treat as raw DER
+        }
         return b;
     }
 
@@ -211,7 +213,7 @@ public class NetscapeSPKI extends RubyObject {
     public IRubyObject sign(final IRubyObject key, final IRubyObject digest) {
         final String keyAlg = ((PKey) key).getAlgorithm();
         final String digAlg = ((Digest) digest).getShortAlgorithm();
-        final String symKey = keyAlg.toLowerCase() + '-' + digAlg.toLowerCase();
+        final String symKey = keyAlg.toLowerCase(Locale.ROOT) + '-' + digAlg.toLowerCase(Locale.ROOT);
         try {
             final ASN1ObjectIdentifier alg = ASN1.getObjectID( getRuntime(), symKey );
             final PublicKey publicKey = ( (PKey) this.public_key ).getPublicKey();

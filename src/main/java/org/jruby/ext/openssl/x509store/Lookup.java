@@ -34,6 +34,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.math.BigInteger;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
@@ -185,7 +186,7 @@ public class Lookup {
                     }
                 }
                 else {
-                    reader = new BufferedReader(new InputStreamReader(wrapJRubyNormalizedInputStream(file)));
+                    reader = new BufferedReader(new InputStreamReader(wrapJRubyNormalizedInputStream(file), StandardCharsets.UTF_8));
                     final ArrayList<Object> cacheEntry = new ArrayList<Object>(8);
 
                     boolean storeError = false; for (;;) {
@@ -230,11 +231,12 @@ public class Lookup {
         }
         finally {
             if ( reader != null ) {
-                try { reader.close(); } catch (Exception ignored) {}
+                try { reader.close(); } catch (Exception ignored) { /* ignore */ }
             }
         }
     }
 
+    @SuppressWarnings("ReferenceEquality")
     private static X509AuxCertificate buildAuxFromCached(final X509Certificate cached) {
         X509AuxCertificate auxCert = StoreContext.ensureAux(cached);
         if ( cached == auxCert ) auxCert = auxCert.clone();
@@ -252,7 +254,7 @@ public class Lookup {
             InputStream in = wrapJRubyNormalizedInputStream(file);
             CRL crl;
             if ( type == X509_FILETYPE_PEM ) {
-                reader = new BufferedReader(new InputStreamReader(in));
+                reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
                 int count = 0; for (;;) {
                     crl = PEMInputOutput.readX509CRL(reader, null);
                     if ( crl == null ) break;
@@ -275,7 +277,7 @@ public class Lookup {
         }
         finally {
             if ( reader != null ) {
-                try { reader.close(); } catch (Exception ignored) {}
+                try { reader.close(); } catch (Exception ignored) { /* ignore */ }
             }
         }
     }
@@ -307,7 +309,7 @@ public class Lookup {
                 }
             }
             else {
-                reader = new BufferedReader(new InputStreamReader(wrapJRubyNormalizedInputStream(file)));
+                reader = new BufferedReader(new InputStreamReader(wrapJRubyNormalizedInputStream(file), StandardCharsets.UTF_8));
                 final ArrayList<Object> cacheEntry = new ArrayList<Object>(8);
                 for (;;) {
                     Object cert = PEMInputOutput.readPEM(reader, null);
@@ -334,7 +336,7 @@ public class Lookup {
         }
         finally {
             if ( reader != null ) {
-                try { reader.close(); } catch (Exception ignored) {}
+                try { reader.close(); } catch (Exception ignored) { /* ignore */ }
             }
         }
     }
@@ -376,7 +378,7 @@ public class Lookup {
             }
         }
         finally {
-            try { fin.close(); } catch (Exception ignored) {}
+            try { fin.close(); } catch (Exception ignored) { /* ignore */ }
         }
         return count;
     }
@@ -588,7 +590,9 @@ public class Lookup {
                     try {
                         certDir = getDefaultCertificateDirectory(ctx);
                     }
-                    catch (RuntimeException e) { }
+                    catch (RuntimeException e) {
+                        // fall back to X509_CERT_DIR
+                    }
 
                     if ( certDir != null ) {
                         ret = addCertificateDirectory(lookupDir, certDir, X509_FILETYPE_PEM);
@@ -620,7 +624,7 @@ public class Lookup {
                 return 0;
             }
 
-            final String[] dirs = dir.split(File.pathSeparator);
+            final String[] dirs = dir.split(java.util.regex.Pattern.quote(File.pathSeparator), -1);
 
             final Map<String, ?> ctxDirs = new LinkedHashMap<String, Object>(dirs.length);
             if ( ctx.dirs != null ) for (String d : ctx.dirs) ctxDirs.put(d, null);

@@ -31,6 +31,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
+import java.nio.charset.StandardCharsets;
 import java.math.BigInteger;
 
 import java.security.KeyFactory;
@@ -175,7 +176,7 @@ public class PKey {
     // d2i_PUBKEY_bio
     public static PublicKey readPublicKey(final byte[] input) throws IOException {
         // Try PEM first
-        try (Reader in = new InputStreamReader(new ByteArrayInputStream(input))) {
+        try (Reader in = new InputStreamReader(new ByteArrayInputStream(input), StandardCharsets.UTF_8)) {
             Object pemObject = new PEMParser(in).readObject();
             if (pemObject instanceof SubjectPublicKeyInfo) {
                 return readPublicKey((SubjectPublicKeyInfo) pemObject);

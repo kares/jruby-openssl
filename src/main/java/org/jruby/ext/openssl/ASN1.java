@@ -38,6 +38,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -331,10 +332,10 @@ public class ASN1 {
             ASN1ObjectIdentifier objectId = new ASN1ObjectIdentifier(oid);
 
             if ( sn != null ) {
-                symToOid(runtime).put(sn.toLowerCase(), objectId);
+                symToOid(runtime).put(sn.toLowerCase(Locale.ROOT), objectId);
             }
             if ( ln != null ) {
-                symToOid(runtime).put(ln.toLowerCase(), objectId);
+                symToOid(runtime).put(ln.toLowerCase(Locale.ROOT), objectId);
             }
 
             oidToSym(runtime).put(objectId, sn == null ? ln : sn);
@@ -433,7 +434,7 @@ public class ASN1 {
         Map<String, ASN1ObjectIdentifier> map = symToOid(runtime);
         final ASN1ObjectIdentifier val = map.get(ln);
         if ( val == null ) {
-            throw new NullPointerException("oid not found for ln = '" + ln + "' (" + runtime + ")");
+            throw new NullPointerException("oid not found for ln = '" + ln + "'");
         }
         return val.getId();
     }
@@ -451,7 +452,7 @@ public class ASN1 {
         final Integer nid = oid2nid(runtime, oid);
         if ( nid == null ) {
             if ( silent ) return null;
-            throw new NullPointerException("nid not found for oid = '" + oid + "' (" + runtime + ")");
+            throw new NullPointerException("nid not found for oid = '" + oid + "'");
         }
         final String name = nid2ln(runtime, nid);
         return name == null ? nid2sn(runtime, nid) : name;
@@ -461,7 +462,7 @@ public class ASN1 {
         final Integer nid = oid2nid(runtime, oid);
         if ( nid == null ) {
             if ( silent ) return null;
-            throw new NullPointerException("nid not found for oid = '" + oid + "' (" + runtime + ")");
+            throw new NullPointerException("nid not found for oid = '" + oid + "'");
         }
         final String name = nid2sn(runtime, nid, false);
         return name == null ? nid2ln(runtime, nid) : name;
@@ -469,7 +470,7 @@ public class ASN1 {
         if ( nid == null ) nid = ASN1Registry.oid2nid(oid);
         if ( nid == null ) {
             if ( silent ) return null;
-            throw new NullPointerException("nid not found for oid = '" + oid + "' (" + runtime + ")");
+            throw new NullPointerException("nid not found for oid = '" + oid + "'");
         }
         final String name = nid2sn(runtime, nid, true);
         if ( name != null ) return name;
@@ -644,6 +645,7 @@ public class ASN1 {
         return typeId( obj.getClass() );
     }
 
+    @SuppressWarnings("ReferenceEquality")
     private static Integer typeId(RubyClass metaClass) {
         while (metaClass != null) {
             final String name = metaClass.getRealClass().getBaseName();
@@ -753,7 +755,7 @@ public class ASN1 {
 
     static ASN1ObjectIdentifier getObjectID(final Ruby runtime, final String nameOrOid)
         throws IllegalArgumentException {
-        final String name = nameOrOid.toLowerCase();
+        final String name = nameOrOid.toLowerCase(Locale.ROOT);
 
         ASN1ObjectIdentifier objectId = getOIDLookup(runtime).get( name );
         if ( objectId != null ) return objectId;
@@ -909,6 +911,14 @@ public class ASN1 {
         return ((RubyModule) parent).getClass(className).newInstance(context, args, Block.NULL_BLOCK);
     }
 
+    private static synchronized void registerObjectId(final Ruby runtime, final ASN1ObjectIdentifier derOid,
+            final String a1, final String a2) {
+        Map<String, ASN1ObjectIdentifier> sym2oid = getOIDLookup(runtime);
+        sym2oid.put(a1.toLowerCase(Locale.ROOT), derOid);
+        sym2oid.put(a2.toLowerCase(Locale.ROOT), derOid);
+        getSymLookup(runtime).put(derOid, a1);
+    }
+
     public static class ObjectId {
 
         @JRubyMethod(meta = true, rest = true)
@@ -917,12 +927,7 @@ public class ASN1 {
             final ASN1ObjectIdentifier derOid = new ASN1ObjectIdentifier( args[0].toString() );
             final String a1 = args[1].toString();
             final String a2 = args[2].toString();
-            synchronized(ASN1.class) {
-                Map<String, ASN1ObjectIdentifier> sym2oid = getOIDLookup(runtime);
-                sym2oid.put( a1.toLowerCase(), derOid );
-                sym2oid.put( a2.toLowerCase(), derOid );
-                getSymLookup(runtime).put( derOid, a1 );
-            }
+            registerObjectId(runtime, derOid, a1, a2);
             return runtime.getTrue();
         }
 
@@ -1299,6 +1304,7 @@ public class ASN1 {
         }
     }
 
+    @SuppressWarnings("ReferenceEquality")
     private static IRubyObject decodeBerObject(final ThreadContext context,
                                                final RubyModule ASN1,
                                                final BerReader reader,
@@ -1563,7 +1569,7 @@ public class ASN1 {
         }
         else {
             if (indefinite) throw newASN1Error(context.runtime, "indefinite length for primitive value");
-            read += contentLength;
+            read += (int) contentLength;
             offset += (int) contentLength;
         }
 
@@ -1950,7 +1956,7 @@ public class ASN1 {
                 while (tag > 127)
                 {
                     tag >>>= 7;
-                    stack[--pos] = (byte)(tag & 0x7F | 0x80);
+                    stack[--pos] = (byte)((tag & 0x7F) | 0x80);
                 }
 
                 stack[--pos] = (byte)(flags | 0x1F);

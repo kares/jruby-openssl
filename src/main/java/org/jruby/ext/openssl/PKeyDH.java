@@ -161,6 +161,7 @@ public class PKeyDH extends PKey {
 
     @JRubyMethod(visibility = Visibility.PRIVATE)
     @Override
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(final IRubyObject original) {
         if (this == original) return this;
         checkFrozen();

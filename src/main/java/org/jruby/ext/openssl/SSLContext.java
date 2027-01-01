@@ -1175,6 +1175,7 @@ public class SSLContext extends RubyObject {
             this.credentials = convertCredentialsIfNeeded(certsAndKeys);
         }
 
+        @SuppressWarnings("ReferenceEquality")
         private List<Credential> convertCredentialsIfNeeded(final List<Credential> certsAndKeys) {
             if (!"SunJSSE".equals(sslContext.getProvider().getName())) return certsAndKeys;
 

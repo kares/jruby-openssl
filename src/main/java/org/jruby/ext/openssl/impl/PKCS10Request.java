@@ -352,7 +352,7 @@ public class PKCS10Request {
         final Signature signature;
         private final SignatureOutputStream out;
 
-        public PKCS10Verifier(PublicKey publicKey, AlgorithmIdentifier signatureAlg)
+        PKCS10Verifier(PublicKey publicKey, AlgorithmIdentifier signatureAlg)
             throws NoSuchAlgorithmException, InvalidKeyException {
             this.signatureAlg = signatureAlg;
             signature = SecurityHelper.getSignature( signatureAlg.getAlgorithm().getId() );

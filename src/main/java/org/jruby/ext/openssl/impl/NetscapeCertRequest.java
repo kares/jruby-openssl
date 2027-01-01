@@ -48,25 +48,22 @@ import org.jruby.ext.openssl.SecurityHelper;
 import org.jruby.ext.openssl.shim.PKeyShim;
 
 /**
-*
-* Handles NetScape certificate request (KEYGEN), these are constructed as:
-* <pre><code>
-* SignedPublicKeyAndChallenge ::= SEQUENCE {
-* publicKeyAndChallenge PublicKeyAndChallenge,
-* signatureAlgorithm AlgorithmIdentifier,
-* signature BIT STRING
-* }
-* </pre>
-*
-* PublicKey's encoded-format has to be X.509.
-*
-* <br/>
-* Copy-pasted from BC JCE's NetscapeCertRequest (http://git.io/vpGXPA).
-*
-* @note This code avoids Java Security public API calls such as
-* <code>KeyFactory.getInstance(keyAlgorithm, "BC")</code> that depend on the
-* provider being registered.
-**/
+ * Handles Netscape certificate requests (KEYGEN), constructed as:
+ * <pre>{@code
+ * SignedPublicKeyAndChallenge ::= SEQUENCE {
+ *     publicKeyAndChallenge PublicKeyAndChallenge,
+ *     signatureAlgorithm    AlgorithmIdentifier,
+ *     signature             BIT STRING
+ * }
+ * }</pre>
+ *
+ * <p>PublicKey's encoded format has to be X.509.
+ * Copy-pasted from BC JCE's NetscapeCertRequest (http://git.io/vpGXPA).
+ *
+ * @implNote This code avoids Java Security public API calls such as
+ * {@code KeyFactory.getInstance(keyAlgorithm, "BC")} that depend on the
+ * provider being registered.
+ */
 public class NetscapeCertRequest // extends ASN1Object
 {
     private AlgorithmIdentifier sigAlg;

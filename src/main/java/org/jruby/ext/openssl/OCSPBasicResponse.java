@@ -96,7 +96,7 @@ import static org.jruby.ext.openssl.OpenSSL.throwOperationErrorOrOriginal;
 import static org.jruby.ext.openssl.OCSP.*;
 import static org.jruby.ext.openssl.X509._X509;
 
-/*
+/**
  * An OpenSSL::OCSP::BasicResponse contains the status of a certificate
  * check which is created from an OpenSSL::OCSP::Request. 
  * A BasicResponse is more detailed than a Response.
@@ -151,6 +151,7 @@ public class OCSPBasicResponse extends RubyObject {
 
     @Override
     @JRubyMethod(name = "initialize_copy", visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(IRubyObject obj) {
         if ( this == obj ) return this;
 

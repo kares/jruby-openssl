@@ -27,6 +27,8 @@
  ***** END LICENSE BLOCK *****/
 package org.jruby.ext.openssl.impl;
 
+import java.nio.charset.StandardCharsets;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -43,7 +45,7 @@ import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
  */
 public class SMIME {
     public final static int MAX_SMLEN = 1024;
-    public final static byte[] NEWLINE = new byte[]{'\r','\n'};
+    static final byte[] NEWLINE = new byte[]{'\r','\n'};
 
     private Mime mime;
 
@@ -233,12 +235,7 @@ public class SMIME {
                 throw new PKCS7Exception(PKCS7.F_SMIME_READ_PKCS7, PKCS7.R_NO_MULTIPART_BOUNDARY);
             }
 
-            byte[] boundary = null;
-            try {
-                boundary = prm.getParamValue().getBytes("ISO8859-1");
-            } catch(Exception e) {
-                throw new PKCS7Exception(PKCS7.F_SMIME_READ_PKCS7, PKCS7.R_NO_MULTIPART_BOUNDARY, e);
-            }
+            byte[] boundary = prm.getParamValue().getBytes(StandardCharsets.ISO_8859_1);
 
             List<BIO> parts = multiSplit(bio, boundary);
             if(parts == null || parts.size() != 2) {

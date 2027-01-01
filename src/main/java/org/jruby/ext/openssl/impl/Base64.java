@@ -1,8 +1,7 @@
 package org.jruby.ext.openssl.impl;
 
+import java.nio.charset.StandardCharsets;
 import org.jruby.ext.openssl.util.ByteArrayOutputStream;
-
-@SuppressWarnings("rawtypes")
 
 /**
  * <p>Encodes and decodes to and from Base64 notation.</p>
@@ -151,6 +150,7 @@ import org.jruby.ext.openssl.util.ByteArrayOutputStream;
  * @author rob@iharder.net
  * @version 2.3.7
  */
+@SuppressWarnings({"rawtypes", "EmptyCatch"})
 public class Base64
 {
 
@@ -209,11 +209,6 @@ public class Base64
 
     /** The new line character (\n) as a byte. */
     private final static byte NEW_LINE = (byte)'\n';
-
-
-    /** Preferred encoding. */
-    private final static String PREFERRED_ENCODING = "US-ASCII";
-
 
     private final static byte WHITE_SPACE_ENC = -5; // Indicates white space in encoding
     private final static byte EQUALS_SIGN_ENC = -1; // Indicates equals sign in encoding
@@ -693,13 +688,7 @@ public class Base64
         }   // end finally
 
         // Return value according to relevant encoding.
-        try {
-            return new String( baos.buffer(), 0, baos.size(), PREFERRED_ENCODING );
-        }   // end try
-        catch (java.io.UnsupportedEncodingException uue){
-            // Fall back to some Java default
-            return new String( baos.buffer(), 0, baos.size() );
-        }   // end catch
+        return new String( baos.buffer(), 0, baos.size(), StandardCharsets.US_ASCII );
 
     }   // end encode
 
@@ -834,12 +823,7 @@ public class Base64
         byte[] encoded = encodeBytesToBytes( source, off, len, options );
 
         // Return value according to relevant encoding.
-        try {
-            return new String( encoded, PREFERRED_ENCODING );
-        }   // end try
-        catch (java.io.UnsupportedEncodingException uue) {
-            return new String( encoded );
-        }   // end catch
+        return new String( encoded, StandardCharsets.US_ASCII );
 
     }   // end encodeBytes
 
@@ -1239,13 +1223,7 @@ public class Base64
             throw new NullPointerException( "Input string was null." );
         }   // end if
 
-        byte[] bytes;
-        try {
-            bytes = s.getBytes( PREFERRED_ENCODING );
-        }   // end try
-        catch( java.io.UnsupportedEncodingException uee ) {
-            bytes = s.getBytes();
-        }   // end catch
+        byte[] bytes = s.getBytes( StandardCharsets.US_ASCII );
 		//</change>
 
         // Decode
@@ -1278,8 +1256,7 @@ public class Base64
 
                 }   // end try
                 catch( java.io.IOException e ) {
-                    e.printStackTrace();
-                    // Just return originally-decoded bytes
+                    // return originally-decoded bytes
                 }   // end catch
                 finally {
                     //try{ baos.close(); } catch( Exception e ){}
@@ -1440,7 +1417,7 @@ public class Base64
         try{
             bos = new Base64.OutputStream(
                       new java.io.FileOutputStream( filename ), Base64.DECODE );
-            bos.write( dataToDecode.getBytes( PREFERRED_ENCODING ) );
+            bos.write( dataToDecode.getBytes( StandardCharsets.US_ASCII ) );
         }   // end try
         catch( java.io.IOException e ) {
             throw e; // Catch and throw to execute finally{} block
@@ -1553,7 +1530,7 @@ public class Base64
             }   // end while
 
             // Save in a variable to return
-            encodedData = new String( buffer, 0, length, Base64.PREFERRED_ENCODING );
+            encodedData = new String( buffer, 0, length, StandardCharsets.US_ASCII );
 
         }   // end try
         catch( java.io.IOException e ) {
@@ -1582,7 +1559,7 @@ public class Base64
         try{
             out = new java.io.BufferedOutputStream(
                   new java.io.FileOutputStream( outfile ) );
-            out.write( encoded.getBytes("US-ASCII") ); // Strict, 7-bit output.
+            out.write( encoded.getBytes(StandardCharsets.US_ASCII) ); // Strict, 7-bit output.
         }   // end try
         catch( java.io.IOException e ) {
             throw e; // Catch and release to execute finally{}

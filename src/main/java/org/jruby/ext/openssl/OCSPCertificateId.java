@@ -32,6 +32,7 @@
 */
 package org.jruby.ext.openssl;
 
+import java.util.Locale;
 import java.io.IOException;
 import java.math.BigInteger;
 
@@ -143,7 +144,7 @@ public class OCSPCertificateId extends RubyObject {
     
     private IRubyObject initializeImpl(final ThreadContext context, BigInteger serial, X509Cert issuerCert, IRubyObject digest) {
         final Ruby runtime = context.runtime;
-        ASN1ObjectIdentifier oid = ASN1.sym2Oid(runtime, Digest.getDigest(context, digest).getName().toLowerCase());
+        ASN1ObjectIdentifier oid = ASN1.sym2Oid(runtime, Digest.getDigest(context, digest).getName().toLowerCase(Locale.ROOT));
         final DigestCalculator calc;
         try {
             DigestCalculatorProvider calculatorProvider = new JcaDigestCalculatorProviderBuilder()
@@ -284,6 +285,7 @@ public class OCSPCertificateId extends RubyObject {
     
     @Override
     @JRubyMethod(visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(IRubyObject obj) {
         if ( this == obj ) return this;
 

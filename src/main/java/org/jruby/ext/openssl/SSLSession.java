@@ -23,6 +23,7 @@
  */
 package org.jruby.ext.openssl;
 
+import java.util.Locale;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.Base64;
@@ -271,7 +272,7 @@ public class SSLSession extends RubyObject {
         for (byte b : bytes) {
             final int v = b & 0xFF;
             if (v < 16) hex.append('0');
-            hex.append(Integer.toHexString(v).toUpperCase());
+            hex.append(Integer.toHexString(v).toUpperCase(Locale.ROOT));
         }
         return hex;
     }

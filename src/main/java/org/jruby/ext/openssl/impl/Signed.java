@@ -256,7 +256,9 @@ public class Signed {
         try {
             X509AuxCertificate c = cert.iterator().next();
             return (ASN1Sequence) (new ASN1InputStream(new ByteArrayInputStream(c.getEncoded())).readObject());
-        } catch (Exception e) {}
+        } catch (Exception e) {
+            // return null on parse error
+        }
         return null;
     }
 

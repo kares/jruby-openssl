@@ -28,6 +28,7 @@
 package org.jruby.ext.openssl.impl;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 /**
  *
@@ -101,7 +102,7 @@ public class MemBIO extends BIO {
 
     @Override
     public String toString() {
-        return "<MemBIO w:" + wpointer + " r:" + rpointer + " buf:\"" + new String(buffer,rpointer,slen-rpointer) + "\" next=" + next() + ">";
+        return "<MemBIO w:" + wpointer + " r:" + rpointer + " buf:\"" + new String(buffer, rpointer, slen - rpointer, StandardCharsets.ISO_8859_1) + "\" next=" + next() + ">";
     }
 
     @Override

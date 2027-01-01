@@ -1873,6 +1873,7 @@ public class StoreContext {
     /*
      * c: static int internal_verify(X509_STORE_CTX *ctx)
      */
+    @SuppressWarnings("ReferenceEquality")
     private int internal_verify() throws Exception {
         int n = chain.size() - 1;
         X509AuxCertificate xi = chain.get(n);

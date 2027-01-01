@@ -247,7 +247,7 @@ public class Random {
 
         long s; int l = seed.length;
         if ( l >= 4 ) {
-            s = (seed[0] << 24) | (seed[1] << 16) | (seed[2] << 8) | seed[3];
+            s = (long) ((seed[0] << 24) | (seed[1] << 16) | (seed[2] << 8) | seed[3]);
             if ( l >= 8 ) {
                 s = s ^ ((seed[l-4] << 24) | (seed[l-3] << 16) | (seed[l-2] << 8) | seed[l-1]);
             }

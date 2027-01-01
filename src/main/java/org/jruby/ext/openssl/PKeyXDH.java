@@ -7,6 +7,7 @@
  */
 package org.jruby.ext.openssl;
 
+import java.util.Locale;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
@@ -162,11 +163,11 @@ public class PKeyXDH extends PKey {
     public String getKeyType() { return "XDH"; }
 
     @Override
-    public String getTypeName() { return getAlgorithm().toUpperCase(); }
+    public String getTypeName() { return getAlgorithm().toUpperCase(Locale.ROOT); }
 
     @Override
     public RubyString oid() { // MRI: OBJ_nid2sn returns "X25519" or "X448"
-        return getRuntime().newString(getAlgorithm().toUpperCase());
+        return getRuntime().newString(getAlgorithm().toUpperCase(Locale.ROOT));
     }
 
     @Override
@@ -248,7 +249,7 @@ public class PKeyXDH extends PKey {
     @Override
     public RubyString to_text() {
         final StringBuilder sb = new StringBuilder();
-        sb.append(getAlgorithm().toUpperCase()).append(' ');
+        sb.append(getAlgorithm().toUpperCase(Locale.ROOT)).append(' ');
         sb.append(privateKey != null ? "Private-Key:\n" : "Public-Key:\n");
         if (publicKey != null) {
             sb.append("pub:\n");

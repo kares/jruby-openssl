@@ -28,6 +28,7 @@
 package org.jruby.ext.openssl.impl;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.math.BigInteger;
 import java.security.*;
 import java.util.ArrayList;
@@ -279,10 +280,12 @@ public class PKCS7 {
             btmp = btmp.next();
         }
 
-        MessageDigest mdc_tmp = null;
+        final MessageDigest mdc_tmp;
         try {
-            mdc_tmp = (MessageDigest)mdc.clone();
-        } catch(Exception e) {}
+            mdc_tmp = (MessageDigest) mdc.clone();
+        } catch (CloneNotSupportedException e) {
+            throw new PKCS7Exception(F_PKCS7_SIGNATUREVERIFY, -1, e);
+        }
 
         byte[] currentData = new byte[0];
 
@@ -322,6 +325,7 @@ public class PKCS7 {
     /* c: PKCS7_verify
      *
      */
+    @SuppressWarnings("ReferenceEquality")
     public void verify(Collection<X509AuxCertificate> certs, Store store, BIO indata, BIO out, int flags) throws PKCS7Exception {
         if ( ! isSigned() ) {
             throw new PKCS7Exception(F_PKCS7_VERIFY, R_WRONG_CONTENT_TYPE);
@@ -622,7 +626,7 @@ public class PKCS7 {
         return this.data.getSignerInfo();
     }
 
-    private final static byte[] PEM_STRING_PKCS7_START = "-----BEGIN PKCS7-----".getBytes();
+    private final static byte[] PEM_STRING_PKCS7_START = "-----BEGIN PKCS7-----".getBytes(StandardCharsets.US_ASCII);
 
     /** c: PEM_read_bio_PKCS7
      *
@@ -886,8 +890,9 @@ public class PKCS7 {
             byte[] tmp;
             btmp = BIO.cipherFilter(evpCipher.getCipher());
             String algoBase = evpCipher.getCipher().getAlgorithm();
-            if (algoBase.indexOf('/') != -1) {
-                algoBase = algoBase.split("/")[0];
+            int slash = algoBase.indexOf('/');
+            if (slash != -1) {
+                algoBase = algoBase.substring(0, slash);
             }
             try {
                 KeyGenerator gen = SecurityHelper.getKeyGenerator(algoBase);

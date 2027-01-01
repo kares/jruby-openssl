@@ -172,6 +172,7 @@ public abstract class SecurityHelper {
         return provider;
     }
 
+    @SuppressWarnings("ClassNewInstance") // let constructor errors propagate past ReflectiveOperationException
     private static Provider newBouncyCastleJsseProvider() {
         try {
             final Class<? extends Provider> providerClass =
@@ -195,6 +196,7 @@ public abstract class SecurityHelper {
         return null;
     }
 
+    @SuppressWarnings("ClassNewInstance") // let constructor errors propagate past ReflectiveOperationException
     private static Provider newBouncyCastleProvider(final String klass) {
         try {
             return (Provider) Class.forName(klass).newInstance();
@@ -217,6 +219,7 @@ public abstract class SecurityHelper {
     }
 
     @Deprecated
+    @SuppressWarnings("InlineMeSuggester")
     public static boolean isFipsMode() {
         return isFipsVariant();
     }

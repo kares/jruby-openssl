@@ -418,6 +418,7 @@ public class X509Name extends RubyObject {
     } */
 
     @JRubyMethod(name = "add_entry", rest = true)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject add_entry(final ThreadContext context, final IRubyObject[] args) {
         final Ruby runtime = context.runtime;
         if (args.length < 2 || args.length > 3) {
@@ -610,7 +611,7 @@ public class X509Name extends RubyObject {
         final byte[] bytes = value.toString().getBytes(StandardCharsets.UTF_8);
         for (int i = 0; i < bytes.length; i++) {
             char c = (char) (bytes[i] & 0xff);
-            if (escapeNonAscii && c >= 0x80) {
+            if (c >= 0x80) {
                 str.append('\\').append(String.format("%02X", (int) c));
                 continue;
             }

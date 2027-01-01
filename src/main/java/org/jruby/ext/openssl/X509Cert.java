@@ -338,6 +338,7 @@ public class X509Cert extends RubyObject {
 
     @Override
     @JRubyMethod(visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(IRubyObject obj) {
         if ( this == obj ) return this;
 
@@ -462,6 +463,7 @@ public class X509Cert extends RubyObject {
         return equalImpl(context.runtime, obj);
     }
 
+    @SuppressWarnings("ReferenceEquality")
     private IRubyObject equalImpl(final Ruby runtime, IRubyObject obj) {
         if ( this == obj ) return runtime.getTrue();
         if ( obj instanceof X509Cert ) {

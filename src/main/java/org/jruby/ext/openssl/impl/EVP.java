@@ -27,6 +27,7 @@
  ***** END LICENSE BLOCK *****/
 package org.jruby.ext.openssl.impl;
 
+import java.util.Locale;
 import java.security.InvalidKeyException;
 import java.security.Key;
 import java.security.MessageDigest;
@@ -84,7 +85,7 @@ public class EVP {
     }
 
     public static int type(final MessageDigest digest) {
-        String name = digest.getAlgorithm().toLowerCase();
+        String name = digest.getAlgorithm().toLowerCase(Locale.ROOT);
         String oid = ASN1Registry.getOIDLookup().get(name);
         if ( oid == null ) {
             name = name.replace("sha-", "sha");
@@ -94,8 +95,8 @@ public class EVP {
     }
 
     public static String signatureAlgorithm(MessageDigest digest, Key key) {
-        String sig = digest.getAlgorithm().toLowerCase().replace("sha-", "sha");
-        String type = key.getAlgorithm().toLowerCase();
+        String sig = digest.getAlgorithm().toLowerCase(Locale.ROOT).replace("sha-", "sha");
+        String type = key.getAlgorithm().toLowerCase(Locale.ROOT);
         if ( sig == null ) sig = "none";
         return sig + "with" + type;
     }
@@ -133,7 +134,7 @@ public class EVP {
 
     private static String getAlgorithmName(ASN1ObjectIdentifier oid) {
         String algorithm = ASN1Registry.o2a(oid);
-        return (algorithm != null) ? algorithm.toUpperCase() : oid.getId();
+        return (algorithm != null) ? algorithm.toUpperCase(Locale.ROOT) : oid.getId();
     }
 
 }// EVP

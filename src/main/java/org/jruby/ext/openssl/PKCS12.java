@@ -185,6 +185,7 @@ public class PKCS12 extends RubyObject {
     }
 
     @JRubyMethod(name = "initialize_copy", visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(final IRubyObject original) {
         if (this == original) return this;
         checkFrozen();
@@ -406,11 +407,13 @@ public class PKCS12 extends RubyObject {
         caCerts = chain;
     }
 
+    @SuppressWarnings("NonApiType") // O(1) indexed access
     private static X509CertificateHolder certificateHolderAt(final ArrayList<PKCS12SafeBag> certBags, final int index) {
         return (X509CertificateHolder) certBags.get(index).getBagValue();
     }
 
     // certificate belonging to the selected key (local keyId is only a fallback)
+    @SuppressWarnings("NonApiType") // O(1) indexed access
     private static int certLeafIndex(final ArrayList<PKCS12SafeBag> certBags, final byte[] keyId, final PKey selectedKey)
         throws IOException {
 

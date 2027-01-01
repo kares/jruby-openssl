@@ -111,7 +111,6 @@ import org.jruby.ext.openssl.impl.ASN1Registry;
 import org.jruby.ext.openssl.impl.CipherSpec;
 import org.jruby.ext.openssl.impl.OpenSSLKDF;
 import org.jruby.ext.openssl.impl.PKey;
-import org.jruby.ext.openssl.impl.PKey.Type;
 import org.jruby.ext.openssl.impl.PKCS10Request;
 import org.jruby.ext.openssl.SecurityHelper;
 import org.jruby.ext.openssl.shim.ASN1Shim;
@@ -329,7 +328,7 @@ public class PEMInputOutput {
         try {
             final PrivateKeyInfo keyInfo = PrivateKeyInfo.getInstance(ASN1Primitive.fromByteArray(bytes));
             if (keyInfo == null) throw new IOException("problem creating private key: empty PKCS#8");
-            final Type type = getPrivateKeyType(keyInfo.getPrivateKeyAlgorithm());
+            final PKey.Type type = getPrivateKeyType(keyInfo.getPrivateKeyAlgorithm());
             return PKey.readPrivateKey(type, keyInfo);
         }
         catch (GeneralSecurityException e) {
@@ -367,7 +366,7 @@ public class PEMInputOutput {
                 .build(passwd);
         final PrivateKeyInfo keyInfo = encInfo.decryptPrivateKeyInfo(decryptor);
         if (keyInfo == null) throw new IOException("problem creating private key: empty decrypted PKCS#8");
-        final Type type = getPrivateKeyType(keyInfo.getPrivateKeyAlgorithm());
+        final PKey.Type type = getPrivateKeyType(keyInfo.getPrivateKeyAlgorithm());
         return PKey.readPrivateKey(type, keyInfo);
     }
 
@@ -1177,7 +1176,7 @@ public class PEMInputOutput {
         try {
             byte[] decoded = Base64.decode( buffer.toString() );
             byte[] keyBytes = isEncrypted ? decrypt(decoded, dekInfo, passwd) : decoded;
-            return org.jruby.ext.openssl.impl.PKey.readPrivateKey(Type.valueOf(type), keyBytes);
+            return org.jruby.ext.openssl.impl.PKey.readPrivateKey(PKey.Type.valueOf(type), keyBytes);
         }
         catch (GeneralSecurityException e) {
             throw new IOException("problem creating " + type + " private key: " + e, e);
@@ -1408,33 +1407,33 @@ public class PEMInputOutput {
         return SecurityHelper.getKeyFactory(getPrivateKeyType(algId).name());
     }
 
-    private static Type getPrivateKeyType(final AlgorithmIdentifier algId) throws NoSuchAlgorithmException {
+    private static PKey.Type getPrivateKeyType(final AlgorithmIdentifier algId) throws NoSuchAlgorithmException {
         final ASN1ObjectIdentifier algIdentifier = algId != null ? algId.getAlgorithm() : null;
         if (algIdentifier == null) {
             throw new NoSuchAlgorithmException("missing private key algorithm");
         }
 
         if (X9ObjectIdentifiers.id_ecPublicKey.equals(algIdentifier)) {
-            return Type.EC;
+            return PKey.Type.EC;
         }
         if (PKCSObjectIdentifiers.rsaEncryption.equals(algIdentifier)) {
-            return Type.RSA;
+            return PKey.Type.RSA;
         }
         if (X9ObjectIdentifiers.id_dsa.equals(algIdentifier)) {
-            return Type.DSA;
+            return PKey.Type.DSA;
         }
         // EdDSA: Ed25519 (1.3.101.112) and Ed448 (1.3.101.113)
         if (org.bouncycastle.asn1.edec.EdECObjectIdentifiers.id_Ed25519.equals(algIdentifier) ||
             org.bouncycastle.asn1.edec.EdECObjectIdentifiers.id_Ed448.equals(algIdentifier)) {
-            return Type.EdDSA;
+            return PKey.Type.EdDSA;
         }
         // XDH: X25519 (1.3.101.110) and X448 (1.3.101.111)
         if (org.bouncycastle.asn1.edec.EdECObjectIdentifiers.id_X25519.equals(algIdentifier) ||
             org.bouncycastle.asn1.edec.EdECObjectIdentifiers.id_X448.equals(algIdentifier)) {
-            return Type.XDH;
+            return PKey.Type.XDH;
         }
         if (PKCSObjectIdentifiers.dhKeyAgreement.equals(algIdentifier)) {
-            return Type.DH;
+            return PKey.Type.DH;
         }
 
         throw new NoSuchAlgorithmException("unsupported private key algorithm: " + algIdentifier.getId());

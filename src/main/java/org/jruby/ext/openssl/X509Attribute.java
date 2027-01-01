@@ -139,6 +139,7 @@ public class X509Attribute extends RubyObject {
 
     @JRubyMethod(visibility = Visibility.PRIVATE)
     @Override
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(final IRubyObject original) {
         if (this == original) return this;
         checkFrozen();
@@ -214,6 +215,7 @@ public class X509Attribute extends RubyObject {
 
     @Override
     @JRubyMethod(name = "==")
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject op_equal(ThreadContext context, IRubyObject obj) {
         if (this == obj) return context.runtime.getTrue();
         if (obj instanceof X509Attribute) {

@@ -7,6 +7,7 @@
  */
 package org.jruby.ext.openssl;
 
+import java.util.Locale;
 import java.io.IOException;
 import java.security.GeneralSecurityException;
 import java.security.InvalidKeyException;
@@ -182,11 +183,11 @@ public class PKeyEdDSA extends PKey {
     public String getKeyType() { return "EdDSA"; }
 
     @Override
-    public String getTypeName() { return getAlgorithm().toUpperCase(); }
+    public String getTypeName() { return getAlgorithm().toUpperCase(Locale.ROOT); }
 
     @Override
     public RubyString oid() { // MRI: OBJ_nid2sn returns "ED25519" or "ED448"
-        return getRuntime().newString(getAlgorithm().toUpperCase());
+        return getRuntime().newString(getAlgorithm().toUpperCase(Locale.ROOT));
     }
 
     @Override
@@ -311,7 +312,7 @@ public class PKeyEdDSA extends PKey {
     @Override
     public RubyString to_text() {
         final StringBuilder sb = new StringBuilder();
-        sb.append(getAlgorithm().toUpperCase()).append(' ');
+        sb.append(getAlgorithm().toUpperCase(Locale.ROOT)).append(' ');
         if (privateKey != null) {
             sb.append("Private-Key:\n");
         }

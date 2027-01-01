@@ -27,6 +27,8 @@
  ***** END LICENSE BLOCK *****/
 package org.jruby.ext.openssl.impl;
 
+import java.util.Locale;
+
 /** MIME_PARAM
  *
  * @author <a href="mailto:ola.bini@gmail.com">Ola Bini</a>
@@ -38,7 +40,7 @@ public class MimeParam {
     public MimeParam(String name, String value) {
         this.paramName = (name == null) ?
             null :
-            name.toLowerCase();
+            name.toLowerCase(Locale.ROOT);
         this.paramValue = value;
     }
 

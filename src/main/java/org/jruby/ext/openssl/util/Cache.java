@@ -53,8 +53,8 @@ public class Cache<K, T> {
 
     /**
      * a soft-reference cache
-     * @param <K>
-     * @param <T>
+     * @param <K> key type
+     * @param <T> value type
      * @return new cache instance
      */
     public static <K, T> Cache<K, T> newSoftCache() {
@@ -64,9 +64,9 @@ public class Cache<K, T> {
     /**
      * a soft-reference cache which holds strong references up to the specified
      * size, these are arranged in LRU order
-     * @param <K>
-     * @param <T>
-     * @param size
+     * @param <K> key type
+     * @param <T> value type
+     * @param size strong-reference LRU capacity
      * @return new cache instance
      */
     public static <K, T> Cache<K, T> newStrongSoftCache(final int size) {
@@ -86,7 +86,6 @@ public class Cache<K, T> {
     }
 
     public void clear() {
-        return;
     }
 
     public int size() {

@@ -12,6 +12,7 @@ package org.jruby.ext.openssl.util;
  *
  * @author kares
  */
+@SuppressWarnings("UnsynchronizedOverridesSynchronized") // local single-threaded buffer
 public final class ByteArrayOutputStream extends java.io.ByteArrayOutputStream {
 
     public ByteArrayOutputStream() {

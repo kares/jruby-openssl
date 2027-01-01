@@ -43,10 +43,6 @@ import static org.jruby.ext.openssl.SSL.TLS1_VERSION;
 import static org.jruby.ext.openssl.SSL.TLS1_1_VERSION;
 import static org.jruby.ext.openssl.SSL.TLS1_2_VERSION;
 
-/**
- *
- * @author <a href="mailto:ola.bini@gmail.com">Ola Bini</a>
- */
 public class CipherStrings {
 
     public final static String SSL2_TXT_DES_64_CFB64_WITH_MD5_1 = "DES-CFB-M1";
@@ -306,7 +302,7 @@ public class CipherStrings {
     public final static long SSL_CAMELLIA = (SSL_CAMELLIA128|SSL_CAMELLIA256);
     public final static long SSL_CHACHA20 = (SSL_CHACHA20POLY1305);
     public final static long SSL_ARIAGCM = (SSL_ARIA128GCM | SSL_ARIA256GCM);
-    public final static long SSL_ARIA = (SSL_ARIAGCM);
+    public final static long SSL_ARIA = SSL_ARIAGCM;
 
     /* Bits for algorithm_mac (symmetric authentication) */
 
@@ -314,7 +310,7 @@ public class CipherStrings {
     /* Bits for algorithm_mac (symmetric authentication) */
     public final static long SSL_MD5 = 0x00400000L; // 0x00000001U
     public final static long SSL_SHA1 = 0x00800000L; // 0x00000002U
-    public final static long SSL_SHA = (SSL_SHA1);
+    public final static long SSL_SHA = SSL_SHA1;
     //# define SSL_GOST94      0x00000004U
     //# define SSL_GOST89MAC   0x00000008U
     // NOTE: retrofitted (from 1.1.1) - expected not to used | and w SSL_MAC_MASK
@@ -332,9 +328,9 @@ public class CipherStrings {
     public final static long SSL_STRONG_MASK = 0x000000fcL;
     public final static long SSL_STRONG_NONE = 0x00000004L;
     public final static long SSL_EXP40 = 0x00000008L;
-    public final static long SSL_MICRO = (SSL_EXP40);
+    public final static long SSL_MICRO = SSL_EXP40;
     public final static long SSL_EXP56 = 0x00000010L;
-    public final static long SSL_MINI = (SSL_EXP56);
+    public final static long SSL_MINI = SSL_EXP56;
 
     // NOTE: can not be adjusted until SSL_NOT_EXP is around!
     public final static long SSL_LOW = 0x00000020L; // 0x00000002U in OSSL 1.1
@@ -680,7 +676,7 @@ public class CipherStrings {
          * (Matching OpenSSL behaviour)
          */
         int offset = 0;
-        final String[] parts = cipherString.split("[:, ]+");
+        final String[] parts = cipherString.split("[:, ]+", -1);
         if ( parts.length >= 1 && "DEFAULT".equals(parts[0]) ) {
             final Collection<Def> matching = matchingCiphers(SSL_DEFAULT_CIPHER_LIST, all, setSuite);
             matchedList.addAll(matching);

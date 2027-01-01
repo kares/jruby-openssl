@@ -23,6 +23,7 @@
  */
 package org.jruby.ext.openssl;
 
+import java.util.Locale;
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
 import javax.crypto.Mac;
@@ -111,7 +112,7 @@ public class PKCS5 {
     }
 
     private static String mapDigestName(final String name) {
-        final String mapped = name.toUpperCase();
+        final String mapped = name.toUpperCase(Locale.ROOT);
         if ( mapped.startsWith("SHA-") ) { // SHA-512
             return "SHA" + mapped.substring(4); // SHA512
         }

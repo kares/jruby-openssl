@@ -32,13 +32,14 @@ public abstract class ExceptionUtil {
     /**
      * Handle potential FIPS operation error
      * @param e exception to handle (or re-throw)
-     * @param handler
+     * @param handler maps FIPS operation error to target exception
      */
     public static void throwMappedOperationErrorOrOriginal(Throwable e, Function<Throwable, Throwable> handler) {
         throwMappedIfOperationError(e, handler);
         throwException(e);
     }
 
+    @SuppressWarnings("ReferenceEquality")
     public static void throwMappedIfOperationError(Throwable e, Function<Throwable, Throwable> handler) {
         if (ErrorShim.isFipsOperationError(e)) {
             Throwable ex = handler.apply(e);

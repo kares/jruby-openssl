@@ -133,7 +133,6 @@ public class VerifyParameter {
         if (to_o || ((src.policies != null && (to_d || this.policies == null)))) {
             setPolicies(src.policies);
         }
-        return;
     }
 
     /**

@@ -54,7 +54,7 @@ import org.jruby.runtime.builtin.IRubyObject;
 
 import static org.jruby.ext.openssl.OCSP.*;
 
-/*
+/**
  * An OpenSSL::OCSP::Response contains the status of a certificate check which 
  * is created from an OpenSSL::OCSP::Request.
  * 
@@ -136,6 +136,7 @@ public class OCSPResponse extends RubyObject {
     
     @Override
     @JRubyMethod(name = "initialize_copy", visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(IRubyObject obj) {
         if ( this == obj ) return this;
 

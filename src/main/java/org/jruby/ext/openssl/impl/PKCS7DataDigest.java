@@ -58,6 +58,7 @@ public class PKCS7DataDigest extends PKCS7Data  {
         this.digest.setContents(p7);
     }
 
+    @SuppressWarnings("DoNotCallSuggester") // unimplemented stub
     public static PKCS7DataDigest fromASN1(ASN1Encodable content) {
         throw new UnsupportedOperationException("TODO: can't create DataDigest from ASN1 yet");
     }

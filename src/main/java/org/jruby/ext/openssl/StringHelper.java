@@ -60,7 +60,7 @@ abstract class StringHelper {
     }
 
     static byte[] readX509PEM(final byte[] bytes, final int offset, final int length) {
-        InputStreamReader in = new InputStreamReader(new ByteArrayInputStream(bytes, offset, length));
+        InputStreamReader in = new InputStreamReader(new ByteArrayInputStream(bytes, offset, length), StandardCharsets.UTF_8);
         try {
             byte[] readBytes = PEMInputOutput.readX509PEM(in);
             if ( readBytes != null ) return readBytes;
@@ -137,7 +137,7 @@ abstract class StringHelper {
         }
     }
 
-    @SuppressWarnings("unchecked")
+    @SuppressWarnings({"unchecked", "NonApiType"})
     static <T extends CharSequence> ArrayList<T> split(final T string, final char separator) {
         final ArrayList<T> split = new ArrayList<T>(8); int last = 0;
         for ( int i = 0; i < string.length(); i++ ) {

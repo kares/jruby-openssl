@@ -223,6 +223,7 @@ public abstract class RubySupport {
         return extractRequiredKeywordArgs(context, opts, requiredKeys, 0);
     }
 
+    @SuppressWarnings("ReferenceEquality")
     public static IRubyObject[] extractRequiredKeywordArgs(final ThreadContext context, final RubyHash opts, final String[] requiredKeys, final int offset) {
         final IRubyObject[] args = extractKeywordArgs(context, opts, requiredKeys, offset);
 

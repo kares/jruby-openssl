@@ -29,6 +29,7 @@ package org.jruby.ext.openssl.impl;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /** MIME_HEADER
  *
@@ -50,10 +51,10 @@ public class MimeHeader {
     public MimeHeader(String name, String value, List<MimeParam> params) {
         this.name = (name == null) ?
             null :
-            name.toLowerCase();
+            name.toLowerCase(Locale.ROOT);
         this.value = (value == null) ?
             null :
-            value.toLowerCase();
+            value.toLowerCase(Locale.ROOT);
         this.params = params;
     }
 

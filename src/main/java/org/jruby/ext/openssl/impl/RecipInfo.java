@@ -27,6 +27,7 @@
  ***** END LICENSE BLOCK *****/
 package org.jruby.ext.openssl.impl;
 
+import java.util.Locale;
 import java.math.BigInteger;
 
 import org.bouncycastle.asn1.ASN1Encodable;
@@ -77,7 +78,7 @@ public class RecipInfo {
     }
 
     private String addEncryptionIfNeeded(String input) {
-        input = input.toLowerCase();
+        input = input.toLowerCase(Locale.ROOT);
         if(input.equals("rsa")) {
             return input + "Encryption";
         } else if(input.equals("dsa")) {

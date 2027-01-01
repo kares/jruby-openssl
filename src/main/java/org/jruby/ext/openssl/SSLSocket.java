@@ -166,6 +166,7 @@ public class SSLSocket extends RubyObject {
         return null;
     }
 
+    @SuppressWarnings("EnumOrdinal") // indexes extraCallSites built from CallSiteIndex.values()
     private static CallSite callSite(final CallSite[] sites, final CallSiteIndex index) {
         return sites[ index.ordinal() ];
     }
@@ -335,6 +336,7 @@ public class SSLSocket extends RubyObject {
         return connectImpl(context, false, getExceptionOpt(context, opts));
     }
 
+    @SuppressWarnings("NonAtomicVolatileUpdate") // best-effort stats counter
     private IRubyObject connectImpl(final ThreadContext context, final boolean blocking, final boolean exception) {
         if ( ! sslContext.isProtocolForClient() ) {
             throw newSSLError(context.runtime, "called a function you should not call");
@@ -407,6 +409,7 @@ public class SSLSocket extends RubyObject {
         return acceptImpl(context, false, getExceptionOpt(context, opts));
     }
 
+    @SuppressWarnings("NonAtomicVolatileUpdate") // best-effort stats counter
     private IRubyObject acceptImpl(final ThreadContext context, final boolean blocking, final boolean exception) {
         if ( ! sslContext.isProtocolForServer() ) {
             throw newSSLError(context.runtime, "called a function you should not call");
@@ -566,7 +569,7 @@ public class SSLSocket extends RubyObject {
     private Object waitSelect(final int operations, final boolean blocking, final boolean exception)
         throws IOException {
         final SocketChannelImpl channel = socketChannelImpl();
-        if ( ! channel.isSelectable() ) return Boolean.TRUE;
+        if ( ! channel.isSelectable() ) return true;
 
         final Ruby runtime = getRuntime();
         final RubyThread thread = runtime.getCurrentContext().getThread();
@@ -630,15 +633,15 @@ public class SSLSocket extends RubyObject {
                     return runtime.newSymbol("wait_readable"); // exception: false
                 case WRITE_WOULD_BLOCK_RESULT :
                     return runtime.newSymbol("wait_writable"); // exception: false
-                case 0 : return Boolean.FALSE;
+                case 0 : return false;
                 default :
                     //key should always be contained in selectedKeys() here, however there is a bug in
                     //JRuby <= 9.1.2.0 that makes this not always the case, so we have to check
-                    return selector.selectedKeys().contains(key) ?  Boolean.TRUE : Boolean.FALSE;
+                    return selector.selectedKeys().contains(key);
             }
         } catch (InterruptedException interrupt) {
             LOG.debug(runtime, "waitSelect", interrupt);
-            return Boolean.FALSE;
+            return false;
         } finally {
             // Note: I don't like ignoring these exceptions, but it's unclear how likely they are to happen or what
             // damage we might do by ignoring them. Note that the pieces are separate so that we can ensure one failing
@@ -699,7 +702,7 @@ public class SSLSocket extends RubyObject {
             if ( sel instanceof IRubyObject ) return (IRubyObject) sel; // :wait_readable | :wait_writable
 
             // if not blocking, raise EAGAIN
-            if ( ! blocking && sel != Boolean.TRUE ) {
+            if ( ! blocking && ! Boolean.TRUE.equals(sel) ) {
                 throw getRuntime().newErrnoEAGAINError("Resource temporarily unavailable");
             }
 
@@ -796,9 +799,9 @@ public class SSLSocket extends RubyObject {
     }
 
     /**
-     * @param blocking
+     * @param blocking whether to block until flushed
      * @return whether buffer has remaining data
-     * @throws IOException
+     * @throws IOException on channel write failure
      */
     private boolean flushData(boolean blocking) throws IOException {
         synchronized (writeLock) {
@@ -821,7 +824,7 @@ public class SSLSocket extends RubyObject {
             totalWritten += written;
             if ( written == 0 ) {
                 if ( blocking && !channel.isBlocking() && channel.isSelectable() ) {
-                    if (waitSelect(SelectionKey.OP_WRITE, true, true) != Boolean.TRUE) break;
+                    if (!Boolean.TRUE.equals(waitSelect(SelectionKey.OP_WRITE, true, true))) break;
                 } else {
                     break;
                 }
@@ -868,6 +871,7 @@ public class SSLSocket extends RubyObject {
     }
 
     // fires session_new_cb after a successful handshake (both client and server)
+    @SuppressWarnings("NonAtomicVolatileUpdate") // best-effort stats counter
     private void callSessionNewCallback(final ThreadContext context) {
         IRubyObject callback = sslContext.getInstanceVariable("@session_new_cb");
         if (callback == null || callback.isNil()) return;
@@ -1245,6 +1249,7 @@ public class SSLSocket extends RubyObject {
         return syswriteImpl(context, arg, false, getExceptionOpt(context, opts));
     }
 
+    @SuppressWarnings("ReferenceEquality")
     private static boolean getExceptionOpt(final ThreadContext context, final IRubyObject opts) {
         if ( opts instanceof RubyHash ) { // exception: true
             final Ruby runtime = context.runtime;
@@ -1544,11 +1549,11 @@ public class SSLSocket extends RubyObject {
             return channel.register(selector, ops);
         }
 
-        public boolean selectionOpsReadable(final int readyOps) {
+        boolean selectionOpsReadable(final int readyOps) {
             return (readyOps & SelectionKey.OP_READ) != 0;
         }
 
-        public boolean selectionOpsWritable(final int readyOps) {
+        boolean selectionOpsWritable(final int readyOps) {
             return (readyOps & SelectionKey.OP_WRITE) != 0;
         }
 

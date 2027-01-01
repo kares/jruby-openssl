@@ -337,6 +337,7 @@ public class X509CRL extends RubyObject {
 
     @Override
     @JRubyMethod(visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(final IRubyObject obj) {
         if ( this == obj ) return this;
         return super.initialize_copy(obj);
@@ -445,8 +446,10 @@ public class X509CRL extends RubyObject {
             if ( ext.isRealCritical() ) text.append("critical");
             text.append('\n');
             final String value = ext.value(context).toString();
-            for ( String val : value.split("\n") ) {
-                text.append(S20,0,16).append( val ).append('\n');
+            final String[] lines = value.split("\n", -1);
+            final int lineCount = lines.length > 0 && lines[lines.length - 1].isEmpty() ? lines.length - 1 : lines.length;
+            for ( int j = 0; j < lineCount; j++ ) {
+                text.append(S20,0,16).append( lines[j] ).append('\n');
             }
         }
     }
@@ -661,9 +664,7 @@ public class X509CRL extends RubyObject {
             if ( avoidJavaSecurity ) {
                 // NOT IMPLEMENTED
             }
-            else {
-                //crl = generator.generate(((PKey) key).getPrivateKey());
-            }
+            // else: crl = generator.generate(((PKey) key).getPrivateKey());
             /*
             AlgorithmIdentifier keyAldID = new AlgorithmIdentifier(new ASN1ObjectIdentifier(keyAlg));
             AlgorithmIdentifier digAldID = new AlgorithmIdentifier(new ASN1ObjectIdentifier(digAlg));
@@ -836,6 +837,7 @@ public class X509CRL extends RubyObject {
 
     @Override
     @JRubyMethod(name = "==")
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject op_equal(ThreadContext context, IRubyObject obj) {
         if (this == obj) return context.runtime.getTrue();
         if (obj instanceof X509CRL) {

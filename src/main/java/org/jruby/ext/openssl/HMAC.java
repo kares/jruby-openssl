@@ -158,6 +158,7 @@ public class HMAC extends RubyObject {
 
     @Override
     @JRubyMethod(visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(final IRubyObject obj) {
         if ( this == obj ) return this;
 

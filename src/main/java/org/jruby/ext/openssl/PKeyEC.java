@@ -534,6 +534,7 @@ public final class PKeyEC extends PKey {
 
     @JRubyMethod(visibility = Visibility.PRIVATE)
     @Override
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(final IRubyObject original) {
         if (this == original) return this;
         checkFrozen();
@@ -1360,7 +1361,7 @@ public final class PKeyEC extends PKey {
             return form;
         }
 
-        static PointConversion parse_point_conversion_form(final Ruby runtime, final IRubyObject form) {
+        private static PointConversion parse_point_conversion_form(final Ruby runtime, final IRubyObject form) {
             if (form instanceof RubySymbol) {
                 final String pointConversionForm = ((RubySymbol) form).asJavaString();
                 if ("uncompressed".equals(pointConversionForm)) return PointConversion.UNCOMPRESSED;
@@ -1523,7 +1524,7 @@ public final class PKeyEC extends PKey {
         }
 
         private boolean isInfinity() {
-            return point == ECPoint.POINT_INFINITY;
+            return ECPoint.POINT_INFINITY.equals(point);
         }
 
         @JRubyMethod(name = "infinity?")
@@ -1648,6 +1649,7 @@ public final class PKeyEC extends PKey {
         }
 
         @JRubyMethod(name = "mul")
+        @SuppressWarnings("DoNotCallSuggester") // JRuby stub raising NotImplementedError
         public IRubyObject mul(final ThreadContext context, final IRubyObject bns, final IRubyObject points, final IRubyObject bn2) {
             throw context.runtime.newNotImplementedError("calling #mul with arrays is not supported by this OpenSSL version");
         }
@@ -1688,7 +1690,7 @@ public final class PKeyEC extends PKey {
     }
 
     private static byte[] encodeUncompressed(final int fieldSize, final ECPoint point) {
-        if (point == ECPoint.POINT_INFINITY) return new byte[1];
+        if (ECPoint.POINT_INFINITY.equals(point)) return new byte[1];
 
         final int expLength = (fieldSize + 7) / 8;
 
@@ -1703,7 +1705,7 @@ public final class PKeyEC extends PKey {
     }
 
     private static byte[] encodeCompressed(final ECPoint point) {
-        if (point == ECPoint.POINT_INFINITY) return new byte[1];
+        if (ECPoint.POINT_INFINITY.equals(point)) return new byte[1];
 
         final int bytesLength = point.getAffineX().bitLength() / 8 + 1;
 

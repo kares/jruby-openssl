@@ -27,6 +27,7 @@
  ***** END LICENSE BLOCK *****/
 package org.jruby.ext.openssl;
 
+import java.util.Locale;
 import java.io.IOException;
 import java.math.BigInteger;
 
@@ -255,7 +256,7 @@ public class X509ExtensionFactory extends RubyObject {
         final int typeEnd = value.indexOf(':', typeStart);
         if (typeEnd < 0) throw new IOException("Malformed ASN1 value: " + value);
 
-        final String type = value.substring(typeStart, typeEnd).toUpperCase();
+        final String type = value.substring(typeStart, typeEnd).toUpperCase(Locale.ROOT);
         final String data = value.substring(typeEnd + 1);
         if ("SEQUENCE".equals(type)) return parseASN1ConfigSequence(context, data);
         if ("SET".equals(type)) return parseASN1ConfigSet(context, data);
@@ -287,7 +288,7 @@ public class X509ExtensionFactory extends RubyObject {
                     throw newExtensionError(runtime, "Malformed ASN1 value: " + definition);
                 }
                 try {
-                    final String type = definition.substring(0, separator).toUpperCase();
+                    final String type = definition.substring(0, separator).toUpperCase(Locale.ROOT);
                     values.add(parseASN1ConfigPrimitive(runtime, type, definition.substring(separator + 1)));
                 }
                 catch (IOException e) {
@@ -392,7 +393,7 @@ public class X509ExtensionFactory extends RubyObject {
                 byte a2 = inp[i];
                 int x = 8;
                 while (a2 != 0) {
-                    a2 <<= 1;
+                    a2 = (byte) (a2 << 1);
                     x--;
                 }
                 unused += x;
@@ -439,7 +440,7 @@ public class X509ExtensionFactory extends RubyObject {
             byte a2 = v;
             int x = 8;
             while (a2 != 0) {
-                a2 <<= 1;
+                a2 = (byte) (a2 << 1);
                 x--;
             }
             unused += x;
@@ -521,7 +522,7 @@ public class X509ExtensionFactory extends RubyObject {
     private ASN1Sequence parseAuthorityKeyIdentifier(final ThreadContext context, final String valuex) {
         final ASN1EncodableVector vec = new ASN1EncodableVector();
 
-        final String[] values = valuex.split(","); // e.g. "keyid:always,issuer:always"
+        final String[] values = valuex.split(",", -1); // e.g. "keyid:always,issuer:always"
         for ( int i = 0; i<values.length; i++ ) {
             final String value = values[i];
             if ( value.startsWith("keyid") ) { // keyid[:always]
@@ -648,7 +649,7 @@ public class X509ExtensionFactory extends RubyObject {
     private static final String otherName_ = "otherName:";
 
     private static GeneralNames parseSubjectAltName(final String valuex) throws IOException {
-        final String[] vals = valuex.split("(?<!(^|[^\\\\])((\\\\\\\\)?\\\\\\\\)?\\\\),");   // allow up to three levels of escaping of ','
+        final String[] vals = valuex.split("(?<!(^|[^\\\\])((\\\\\\\\)?\\\\\\\\)?\\\\),", -1);   // allow up to three levels of escaping of ','
         final GeneralName[] names = new GeneralName[vals.length];
         for ( int i = 0; i < vals.length; i++ ) {
             names[i] = parseGeneralName(vals[i].replaceAll("\\\\([,\\\\])", "$1").trim());
@@ -830,7 +831,7 @@ public class X509ExtensionFactory extends RubyObject {
         final java.util.List<GeneralSubtree> permitted = new java.util.ArrayList<>();
         final java.util.List<GeneralSubtree> excluded = new java.util.ArrayList<>();
 
-        final String[] entries = valuex.split(",");
+        final String[] entries = valuex.split(",", -1);
         for (String entry : entries) {
             entry = entry.trim();
             final String nameValue;

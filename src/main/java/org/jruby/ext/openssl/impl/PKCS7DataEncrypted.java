@@ -55,6 +55,7 @@ public class PKCS7DataEncrypted extends PKCS7Data {
         return true;
     }
 
+    @SuppressWarnings("DoNotCallSuggester") // unimplemented stub
     public static PKCS7DataEncrypted fromASN1(ASN1Encodable content) {
         throw new UnsupportedOperationException("TODO: can't create DataEncrypted from ASN1 yet");
     }

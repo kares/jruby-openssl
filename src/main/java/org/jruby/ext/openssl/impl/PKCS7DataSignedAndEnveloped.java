@@ -91,6 +91,7 @@ public class PKCS7DataSignedAndEnveloped extends PKCS7Data  {
         this.signedAndEnveloped.getCrl().add(crl);
     }
 
+    @SuppressWarnings("DoNotCallSuggester") // unimplemented stub
     public static PKCS7DataSignedAndEnveloped fromASN1(ASN1Encodable content) {
         throw new UnsupportedOperationException("TODO: can't create DataSignedAndEnveloped from ASN1 yet");
     }

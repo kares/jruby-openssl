@@ -316,6 +316,7 @@ public class OpenSSL {
 
     // internals
 
+    @SuppressWarnings("TypeParameterUnusedInFormals") // always throws; T lets callers use return
     static <T> T throwOperationErrorOrOriginal(final Ruby runtime, Throwable e) {
         ExceptionUtil.throwMappedOperationErrorOrOriginal(e, ex -> newSecurityError(runtime, ex));
         return null; // never happens

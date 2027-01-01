@@ -94,7 +94,7 @@ import static org.jruby.ext.openssl.OCSP._OCSP;
 import static org.jruby.ext.openssl.OCSP.newOCSPError;
 import static org.jruby.ext.openssl.X509._X509;
 
-/*
+/**
  * An OpenSSL::OCSP::Request contains the certificate information for determining 
  * if a certificate has been revoked or not. A Request can be created for a 
  * certificate or from a DER-encoded request created elsewhere.
@@ -433,6 +433,7 @@ public class OCSPRequest extends RubyObject {
     
     @Override
     @JRubyMethod(visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(IRubyObject obj) {
         if ( this == obj ) return this;
 
@@ -482,7 +483,9 @@ public class OCSPRequest extends RubyObject {
             if (primitive instanceof ASN1OctetString) {
                 return ((ASN1OctetString) primitive).getOctets();
             }
-        } catch (IOException ignored) {}
+        } catch (IOException ignored) {
+            // raw nonce bytes
+        }
         return value;
     }
     

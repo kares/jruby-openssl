@@ -30,7 +30,7 @@ package org.jruby.ext.openssl.impl;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import javax.crypto.Cipher;
 
@@ -66,7 +66,7 @@ public class BIO {
     private static final class BIOInputStream extends InputStream {
         private BIO bio;
 
-        public BIOInputStream(BIO bio) {
+        BIOInputStream(BIO bio) {
             this.bio = bio;
         }
 
@@ -98,7 +98,7 @@ public class BIO {
     private static final class BIOOutputStream extends OutputStream {
         private BIO bio;
 
-        public BIOOutputStream(BIO bio) {
+        BIOOutputStream(BIO bio) {
             this.bio = bio;
         }
 
@@ -141,11 +141,12 @@ public class BIO {
 
     public static BIO fromString(String input) {
         MemBIO bio = new MemBIO();
-        byte[] buf = null;
+        byte[] buf = input.getBytes(StandardCharsets.ISO_8859_1);
         try {
-            buf = input.getBytes("ISO8859-1");
             bio.write(buf, 0, buf.length);
-        } catch(Exception e) {}
+        } catch (IOException e) {
+            throw new AssertionError(e); // MemBIO never throws IOException
+        }
         return bio;
     }
 
@@ -201,15 +202,7 @@ public class BIO {
     public void flush() throws IOException, PKCS7Exception {
     }
 
-    private final static byte[] CONTENT_TEXT;
-    static {
-        try {
-            CONTENT_TEXT = "Content-Type: text/plain\r\n\r\n".getBytes("ISO8859-1");
-        }
-        catch (UnsupportedEncodingException ex) {
-            throw new AssertionError(ex);
-        }
-    }
+    private final static byte[] CONTENT_TEXT = "Content-Type: text/plain\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1);
 
     /** c: SMIME_crlf_copy
      *
@@ -339,8 +332,7 @@ public class BIO {
 
     @Override
     public String toString() {
-        String[] names = getClass().getName().split("\\.");
-        return "#<BIO:" + names[names.length-1] + " next=" + next() + ">";
+        return "#<BIO:" + getClass().getSimpleName() + " next=" + next() + ">";
     }
 
     public byte[] toBytes() {

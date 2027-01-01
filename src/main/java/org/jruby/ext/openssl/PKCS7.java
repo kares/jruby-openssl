@@ -46,6 +46,7 @@ import org.bouncycastle.asn1.DEROctetString;
 import org.jruby.Ruby;
 import org.jruby.RubyArray;
 import org.jruby.RubyBignum;
+import org.jruby.RubyBoolean;
 import org.jruby.RubyClass;
 import org.jruby.RubyFile;
 import org.jruby.RubyModule;
@@ -189,8 +190,8 @@ public class PKCS7 extends RubyObject {
         IRubyObject flags = runtime.getNil();
 
         switch ( Arity.checkArgumentCount(runtime, args, 1, 3) ) {
-            case 3: flags = args[2];
-            case 2: data = args[1];
+            case 3: flags = args[2]; // fall through
+            case 2: data = args[1]; // fall through
             default: pkcs7 = (PKCS7) args[0];
         }
 
@@ -218,8 +219,8 @@ public class PKCS7 extends RubyObject {
         IRubyObject flags = runtime.getNil();
 
         switch ( Arity.checkArgumentCount(runtime, args, 3, 5) ) {
-            case 5: flags = args[4];
-            case 4: certs = args[3];
+            case 5: flags = args[4]; // fall through
+            case 4: certs = args[3]; // fall through
             default:
                 cert = (X509Cert) args[0];
                 key = (PKey) args[1];
@@ -257,7 +258,7 @@ public class PKCS7 extends RubyObject {
         IRubyObject certs, data, cipher = runtime.getNil(), flags = runtime.getNil();
 
         switch ( Arity.checkArgumentCount(self.getRuntime(), args, 2, 4) ) {
-            case 4: flags = args[3];
+            case 4: flags = args[3]; // fall through
             case 3: cipher = args[2];
         }
         data = args[1]; certs = args[0];
@@ -330,6 +331,7 @@ public class PKCS7 extends RubyObject {
 
     @Override
     @JRubyMethod(visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(IRubyObject obj) {
         // checkFrozen();
         if (this == obj) return this;
@@ -401,7 +403,7 @@ public class PKCS7 extends RubyObject {
     @JRubyMethod(name = "detached=")
     public IRubyObject set_detached(ThreadContext context, IRubyObject obj) {
         final Ruby runtime = context.runtime;
-        if (obj != runtime.getTrue() && obj != runtime.getFalse()) {
+        if (!(obj instanceof RubyBoolean)) {
             throw newPKCS7Error(runtime, "must specify a boolean");
         }
 
@@ -675,8 +677,8 @@ public class PKCS7 extends RubyObject {
         IRubyObject vflags = runtime.getNil();
 
         switch ( Arity.checkArgumentCount(runtime, args, 2, 4) ) {
-            case 4: vflags = args[3];
-            case 3: indata = args[2];
+            case 4: vflags = args[3]; // fall through
+            case 3: indata = args[2]; // fall through
             default: store = (X509Store) args[1]; certs = args[0];
         }
         final int flg = vflags.isNil() ? 0 : RubyNumeric.fix2int(vflags);

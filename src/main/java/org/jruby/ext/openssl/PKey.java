@@ -27,6 +27,7 @@
  ***** END LICENSE BLOCK *****/
 package org.jruby.ext.openssl;
 
+import java.util.Locale;
 import java.io.Console;
 import java.io.IOException;
 import java.io.StringReader;
@@ -308,7 +309,7 @@ public abstract class PKey extends RubyObject {
                 }
                 // like MRI, generate_key does not generate parameters - DSA/DH need them upfront
                 if ( "DSA".equalsIgnoreCase(algorithm) || "DH".equalsIgnoreCase(algorithm) ) {
-                    throw newPKeyError(runtime, algorithm.toUpperCase() +
+                    throw newPKeyError(runtime, algorithm.toUpperCase(Locale.ROOT) +
                         " key generation requires parameters, generate them with PKey.generate_parameters");
                 }
                 throw newPKeyError(runtime, "unsupported algorithm: " + algorithm);
@@ -878,13 +879,15 @@ public abstract class PKey extends RubyObject {
         return passwordPrompt(context, "Enter PEM pass phrase:");
     }
 
+    @SuppressWarnings({"ReferenceEquality", "SystemConsoleNull"}) // JDK 11-21 returns null without console
     static char[] passwordPrompt(final ThreadContext context, final String prompt) {
         final Ruby runtime = context.runtime;
         final IRubyObject stdin = runtime.getGlobalVariables().get("$stdin");
         if (stdin == null || stdin.isNil()) return null;
 
-        if (stdin == runtime.getObject().getConstantAt("STDIN") && System.console() != null) {
-            final char[] pass = System.console().readPassword("%s", prompt);
+        final Console console = System.console();
+        if (stdin == runtime.getObject().getConstantAt("STDIN") && console != null) {
+            final char[] pass = console.readPassword("%s", prompt);
             if (pass != null && pass.length > PEM_BUFSIZE) {
                 StringHelper.clearChars(pass);
                 throw newPKeyError(runtime, "password must not be longer than " + PEM_BUFSIZE + " bytes");
@@ -931,7 +934,7 @@ public abstract class PKey extends RubyObject {
         if ( stdin == null || stdin.isNil() ) return false;
         try {
             final IRubyObject tty = stdin.callMethod(context, "tty?");
-            return ! tty.isNil() && ! ( tty == context.runtime.getFalse() );
+            return tty.isTrue();
         }
         catch (RaiseException ex) { return false; }
     }

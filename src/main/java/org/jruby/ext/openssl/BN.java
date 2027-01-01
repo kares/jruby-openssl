@@ -113,6 +113,7 @@ public class BN extends RubyObject {
     }
 
     @JRubyMethod(name="initialize", required=1, optional=1, visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize(final ThreadContext context, final IRubyObject[] args) {
         final Ruby runtime = context.runtime;
         if (this.value != BigInteger.ZERO) { // already initialized
@@ -199,6 +200,7 @@ public class BN extends RubyObject {
 
     @JRubyMethod(visibility = Visibility.PRIVATE)
     @Override
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(final IRubyObject that) {
         super.initialize_copy(that);
         if ( this != that ) this.value = ((BN) that).value;
@@ -206,6 +208,7 @@ public class BN extends RubyObject {
     }
 
     @JRubyMethod(name = "copy")
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject copy(IRubyObject other) {
         if (this != other) {
             this.value = asBigInteger(other);
@@ -793,6 +796,7 @@ public class BN extends RubyObject {
     }
 
     @JRubyMethod(name = "generate_prime", meta = true, rest = true)
+    @SuppressWarnings("ReferenceEquality")
     public static IRubyObject generate_prime(IRubyObject recv, IRubyObject[] args) {
         Ruby runtime = recv.getRuntime();
         int argc = Arity.checkArgumentCount(runtime, args, 1, 4);
@@ -914,18 +918,18 @@ public class BN extends RubyObject {
         random.nextBytes(buf = new byte[bytes]);
         if (top >= 0) {
             if (top == 0) {
-                buf[0] |= (1 << bit);
+                buf[0] |= (byte) (1 << bit);
             } else {
                 if (bit == 0) {
                     buf[0] = 1;
-                    buf[1] |= 0x80;
+                    buf[1] |= (byte) 0x80;
                 }
                 else {
-                    buf[0] |= (3 << (bit - 1));
+                    buf[0] |= (byte) (3 << (bit - 1));
                 }
             }
         }
-        buf[0] &= ~mask;
+        buf[0] &= (byte) ~mask;
         if (bottom) {
             buf[bytes-1] |= 1;
         }

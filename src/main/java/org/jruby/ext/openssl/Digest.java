@@ -27,6 +27,7 @@
  ***** END LICENSE BLOCK *****/
 package org.jruby.ext.openssl;
 
+import java.util.Locale;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.Provider;
@@ -195,6 +196,7 @@ public class Digest extends RubyObject {
 
     @Override
     @JRubyMethod(visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(final IRubyObject obj) {
         checkFrozen();
         if ( this == obj ) return this;
@@ -266,9 +268,9 @@ public class Digest extends RubyObject {
     // name mapping for openssl -> JCE
     private static String osslToJava(final CharSequence digestName) {
         String name = digestName.toString();
-        final String[] parts = name.split("::");
-        if ( parts.length > 1 ) { // only want Digest names from the last part of class name
-            name = parts[ parts.length - 1 ];
+        int sep = name.lastIndexOf("::");
+        if ( sep >= 0 ) { // only want Digest names from the last part of class name
+            name = name.substring(sep + 2);
         }
         // DSS, DSS1 (Pseudo algorithms to be used for DSA signatures.
         // DSS is equal to SHA and DSS1 is equal to SHA1)
@@ -278,8 +280,8 @@ public class Digest extends RubyObject {
         if ( "SHA1".equalsIgnoreCase(name) ) return "SHA-1";
         if ( "SHA512-224".equalsIgnoreCase(name) ) return "SHA-512/224";
         if ( "SHA512-256".equalsIgnoreCase(name) ) return "SHA-512/256";
-        if ( name.toUpperCase().startsWith("SHA3-") ) return name;
-        if ( name.toUpperCase().startsWith("SHA") &&
+        if ( name.toUpperCase(Locale.ROOT).startsWith("SHA3-") ) return name;
+        if ( name.toUpperCase(Locale.ROOT).startsWith("SHA") &&
              name.length() > 4 && name.charAt(3) != '-' ) { // SHA512
             return "SHA-" + name.substring(3); // SHA-512
         }
@@ -291,13 +293,13 @@ public class Digest extends RubyObject {
         if ("SHA-512/224".equalsIgnoreCase(digestName)) return "sha512-224";
         if ("SHA-512/256".equalsIgnoreCase(digestName)) return "sha512-256";
         if (digestName.matches("SHA-[0-9]+")) {
-            return digestName.replace("-", "").toLowerCase();
+            return digestName.replace("-", "").toLowerCase(Locale.ROOT);
         }
-        return digestName.toLowerCase();
+        return digestName.toLowerCase(Locale.ROOT);
     }
 
     private static int getBlockLength(final String algorithm) {
-        final String alg = algorithm.toUpperCase();
+        final String alg = algorithm.toUpperCase(Locale.ROOT);
         if ( alg.startsWith("SHA") ) {
             if ( alg.equals("SHA-384") ) return 128;
             if ( alg.equals("SHA-512") ) return 128;
@@ -398,7 +400,7 @@ public class Digest extends RubyObject {
          */
         @Override
         @JRubyMethod(required = 0, optional = 1, visibility = Visibility.PRIVATE)
-        public IRubyObject initialize(final ThreadContext context, final IRubyObject[] args) {
+        public IRubyObject initialize(final ThreadContext context, final IRubyObject... args) {
             IRubyObject data = context.nil;
             if ( args.length > 0 ) data = args[0];
             initializeImpl(context.runtime, digestName, data); // super(name, args[0])

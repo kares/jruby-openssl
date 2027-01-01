@@ -157,6 +157,7 @@ public class X509Request extends RubyObject {
 
     @Override
     @JRubyMethod(visibility = Visibility.PRIVATE)
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject initialize_copy(IRubyObject obj) {
         if ( this == obj ) return this;
 
@@ -235,6 +236,7 @@ public class X509Request extends RubyObject {
         return equalImpl(context.runtime, obj);
     }
 
+    @SuppressWarnings("ReferenceEquality")
     private IRubyObject equalImpl(final Ruby runtime, IRubyObject obj) {
         if (this == obj) return runtime.getTrue();
         if (obj instanceof X509Request) {
@@ -343,6 +345,7 @@ public class X509Request extends RubyObject {
     }
 
     @JRubyMethod(name="subject=")
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject set_subject(final IRubyObject val) {
         if ( val != this.subject ) {
             if (request != null) {
@@ -371,6 +374,7 @@ public class X509Request extends RubyObject {
     }
 
     @JRubyMethod(name="public_key=")
+    @SuppressWarnings("ReferenceEquality")
     public IRubyObject set_public_key(final IRubyObject pkey) {
         if ( pkey != this.public_key ) {
             if (request != null) {

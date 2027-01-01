@@ -63,7 +63,7 @@ import org.jruby.runtime.builtin.IRubyObject;
 
 import static org.jruby.ext.openssl.OCSP.*;
 
-/*
+/**
  * An OpenSSL::OCSP::SingleResponse represents an OCSP SingleResponse structure, 
  * which contains the basic information of the status of the certificate.
  * 
@@ -261,13 +261,13 @@ public class OCSPSingleResponse extends RubyObject {
         Date currentTime = new Date();
         Date tempTime = new Date();
         
-        tempTime.setTime(currentTime.getTime() + (nsec*1000));
+        tempTime.setTime(currentTime.getTime() + (nsec * 1000L));
         if (thisUpdate.compareTo(tempTime) > 0) {
             ret = false;
         }
         
         if (maxsec >= 0) {
-            tempTime.setTime(currentTime.getTime() - (maxsec*1000));
+            tempTime.setTime(currentTime.getTime() - (maxsec * 1000L));
             if (thisUpdate.compareTo(tempTime) < 0) {
                 ret = false;
             }
@@ -277,7 +277,7 @@ public class OCSPSingleResponse extends RubyObject {
             return ret;
         }
         
-        tempTime.setTime(currentTime.getTime() - (nsec*1000));
+        tempTime.setTime(currentTime.getTime() - (nsec * 1000L));
         if (nextUpdate.compareTo(tempTime) < 0) {
             ret = false;
         }

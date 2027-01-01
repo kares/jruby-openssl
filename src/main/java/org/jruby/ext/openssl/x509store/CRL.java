@@ -67,6 +67,12 @@ public class CRL extends X509Object {
         return crl.equals( ((CRL) other).crl ) ? 0 : -1;
     }
 
+    @Override
+    public boolean equals(final Object other) {
+        if (this == other) return true;
+        return other instanceof CRL && this.crl.equals(((CRL) other).crl);
+    }
+
     private transient int hash = -1;
 
     @Override

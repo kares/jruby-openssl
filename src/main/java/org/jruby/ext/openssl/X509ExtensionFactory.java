@@ -279,9 +279,10 @@ public class X509ExtensionFactory extends RubyObject {
         if (section == null) throw new IOException("Malformed ASN1 section: " + sectionName + " in @config");
 
         final ASN1EncodableVector values = new ASN1EncodableVector();
-        section.visitAll(new RubyHash.Visitor() {
-            public void visit(final IRubyObject key, final IRubyObject value) {
-                final Ruby runtime = context.runtime;
+        section.visitAll(context, new RubyHash.VisitorWithState<ASN1EncodableVector>() {
+            @Override
+            public void visit(final ThreadContext ctx, final RubyHash self, final IRubyObject key, final IRubyObject value, final int index, final ASN1EncodableVector vec) {
+                final Ruby runtime = ctx.runtime;
                 final String definition = value.toString();
                 final int separator = definition.indexOf(':');
                 if (separator < 0) {
@@ -289,13 +290,13 @@ public class X509ExtensionFactory extends RubyObject {
                 }
                 try {
                     final String type = definition.substring(0, separator).toUpperCase(Locale.ROOT);
-                    values.add(parseASN1ConfigPrimitive(runtime, type, definition.substring(separator + 1)));
+                    vec.add(parseASN1ConfigPrimitive(runtime, type, definition.substring(separator + 1)));
                 }
                 catch (IOException e) {
                     Helpers.throwException(e);
                 }
             }
-        });
+        }, values);
         return values;
     }
 
@@ -319,8 +320,9 @@ public class X509ExtensionFactory extends RubyObject {
 
         final String[] policyIdentifier = { null };
         final ASN1EncodableVector qualifiers = new ASN1EncodableVector();
-        section.visitAll(new RubyHash.Visitor() {
-            public void visit(final IRubyObject key, final IRubyObject value) {
+        section.visitAll(context, new RubyHash.VisitorWithState<ASN1EncodableVector>() {
+            @Override
+            public void visit(final ThreadContext ctx, final RubyHash self, final IRubyObject key, final IRubyObject value, final int index, final ASN1EncodableVector quals) {
                 final String name = stripNumericSuffix(key.toString());
                 if ("policyIdentifier".equals(name)) {
                     policyIdentifier[0] = value.toString();
@@ -329,10 +331,10 @@ public class X509ExtensionFactory extends RubyObject {
                     final ASN1EncodableVector qualifier = new ASN1EncodableVector();
                     qualifier.add(new ASN1ObjectIdentifier("1.3.6.1.5.5.7.2.1"));
                     qualifier.add(new DERIA5String(value.toString()));
-                    qualifiers.add(new DERSequence(qualifier));
+                    quals.add(new DERSequence(qualifier));
                 }
             }
-        });
+        }, qualifiers);
         if (policyIdentifier[0] == null) throw new IOException("certificatePolicies requires policyIdentifier");
 
         final ASN1EncodableVector policy = new ASN1EncodableVector();
@@ -782,16 +784,17 @@ public class X509ExtensionFactory extends RubyObject {
             }
         }
 
-        section.visitAll(new RubyHash.Visitor() {
-            public void visit(final IRubyObject key, final IRubyObject value) {
+        section.visitAll(context, new RubyHash.VisitorWithState<ASN1EncodableVector>() {
+            @Override
+            public void visit(final ThreadContext ctx, final RubyHash self, final IRubyObject key, final IRubyObject value, final int index, final ASN1EncodableVector pts) {
                 final String keyName = stripNumericSuffix(key.toString());
                 try {
-                    addDistributionPointToVector(context, points, keyName + ':' + value);
+                    addDistributionPointToVector(ctx, pts, keyName + ':' + value);
                 } catch (IOException e) {
                     Helpers.throwException(e);
                 }
             }
-        });
+        }, points);
     }
 
     private void addDistributionPointToVector(final ThreadContext context, ASN1EncodableVector points, final String part)
@@ -878,17 +881,18 @@ public class X509ExtensionFactory extends RubyObject {
 
     private X500Name buildX500NameFromConfigSection(final ThreadContext context, final RubyHash section) {
         final X500NameBuilder builder = new X500NameBuilder(BCStyle.INSTANCE);
-        section.visitAll(new RubyHash.Visitor() {
-            public void visit(final IRubyObject key, final IRubyObject value) {
+        section.visitAll(context, new RubyHash.VisitorWithState<X500NameBuilder>() {
+            @Override
+            public void visit(final ThreadContext ctx, final RubyHash self, final IRubyObject key, final IRubyObject value, final int index, final X500NameBuilder b) {
                 final String keyName = stripNumericSuffix(key.toString());
                 try {
-                    builder.addRDN(ASN1.getObjectID(context.runtime, keyName), value.toString());
+                    b.addRDN(ASN1.getObjectID(ctx.runtime, keyName), value.toString());
                 }
                 catch (IllegalArgumentException e) {
-                    throw newExtensionError(context.runtime, "invalid X509 name field: " + keyName);
+                    throw newExtensionError(ctx.runtime, "invalid X509 name field: " + keyName);
                 }
             }
-        });
+        }, builder);
         return builder.build();
     }
 

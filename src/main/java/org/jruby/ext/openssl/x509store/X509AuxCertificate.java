@@ -122,6 +122,7 @@ public class X509AuxCertificate extends X509Certificate implements Cloneable {
     }
 
     // NOTE: not all EXFLAGS are implemented!
+    @SuppressWarnings("deprecation") // AuthorityKeyIdentifier#getKeyIdentifier needed for BC 1.80 compat
     private int computeExFlags() throws IOException {
         int flags = 0;
 

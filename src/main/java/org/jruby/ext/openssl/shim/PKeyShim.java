@@ -132,6 +132,7 @@ public abstract class PKeyShim {
     }
 
     /** construct SubjectPublicKeyInfo from an ASN1Sequence */
+    @SuppressWarnings("deprecation") // BC / BC-FIPS shim
     public static SubjectPublicKeyInfo newSubjectPublicKeyInfo(ASN1Sequence seq) {
         return new SubjectPublicKeyInfo(seq);
     }

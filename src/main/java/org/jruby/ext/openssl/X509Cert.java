@@ -702,6 +702,7 @@ public class X509Cert extends RubyObject {
         return not_after == null ? null : not_after.getDateTime();
     }
 
+    @SuppressWarnings("deprecation") // setUSec only clears sub-ms nsec, not millis in dt
     static RubyTime toUtcTime(ThreadContext context, IRubyObject value) {
         if (!(value instanceof RubyTime)) {
             long micros = RubyNumeric.num2long(TypeConverter.convertToInteger(context, value, 0));

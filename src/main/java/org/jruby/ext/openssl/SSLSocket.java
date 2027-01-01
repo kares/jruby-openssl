@@ -611,10 +611,11 @@ public class SSLSocket extends RubyObject {
                     throw newIOError(runtime, ex);
                 }
             } else {
-                thread.executeBlockingTask(new RubyThread.BlockingTask() {
-                    public void run() {
+                result[0] = thread.executeTask(runtime.getCurrentContext(), selector, new RubyThread.Task<Selector, Integer>() {
+                    @Override
+                    public Integer run(ThreadContext ctx, Selector sel) {
                         try {
-                            result[0] = selector.select();
+                            return sel.select();
                         } catch (ClosedSelectorException ex) {
                             throw newRuntimeError(runtime, "selector closed", ex);
                         } catch (IOException ex) {
@@ -622,8 +623,9 @@ public class SSLSocket extends RubyObject {
                         }
                     }
 
-                    public void wakeup() {
-                        selector.wakeup();
+                    @Override
+                    public void wakeup(RubyThread t, Selector sel) {
+                        sel.wakeup();
                     }
                 });
             }

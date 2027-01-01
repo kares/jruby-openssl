@@ -224,6 +224,7 @@ public abstract class X509Utils {
     /*
      * c: X509_check_issued + x509_likely_issued + x509_signing_allowed
      */
+    @SuppressWarnings("deprecation") // AuthorityKeyIdentifier#getKeyIdentifier needed for BC 1.80 compat
     static int checkIfIssuedBy(final X509AuxCertificate issuer,
         final X509AuxCertificate subject) throws IOException {
 

@@ -400,7 +400,7 @@ public class Lookup {
     }
 
     private InputStream wrapJRubyNormalizedInputStream(String file) throws IOException {
-        return JRubyFile.createResource(runtime, file).inputStream();
+        return JRubyFile.createResource(runtime, file).openInputStream();
     }
 
     private String envEntry(final String key) {

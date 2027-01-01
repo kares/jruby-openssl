@@ -1201,10 +1201,10 @@ public class PEMInputOutput {
         //    throw new IOException("Unknown algorithm: " + algorithm);
         //}
 
-        String realName = Algorithm.getRealName(algorithm);
-        int[] lengths = Algorithm.osslKeyIvLength(algorithm);
-        int keyLen = lengths[0];
-        int ivLen = lengths[1];
+        final Algorithm alg = Algorithm.osslToJava(algorithm);
+        String realName = alg.getRealName();
+        int keyLen = alg.getKeyLength();
+        int ivLen = alg.getIvLength();
         if (keyLen <= 0 || iv.length < 8 || iv.length != ivLen) {
             throw new IOException("Illegal IV length");
         }

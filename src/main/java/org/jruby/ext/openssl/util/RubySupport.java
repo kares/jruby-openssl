@@ -105,6 +105,7 @@ public abstract class RubySupport {
         return newIOError(runtime, e.getMessage(), e);
     }
 
+    @SuppressWarnings("deprecation") // preserves nativeException flag across JRuby 9.2-10.1
     public static RaiseException newIOError(Ruby runtime, String msg) {
         return new RaiseException(runtime, runtime.getIOError(), msg, true);
     }
@@ -119,6 +120,7 @@ public abstract class RubySupport {
         return newRuntimeError(runtime, e.getMessage(), e);
     }
 
+    @SuppressWarnings("deprecation") // preserves nativeException flag across JRuby 9.2-10.1
     public static RaiseException newRuntimeError(Ruby runtime, String msg) {
         return new RaiseException(runtime, runtime.getRuntimeError(), msg, true);
     }
@@ -133,11 +135,13 @@ public abstract class RubySupport {
         return newError(runtime, runtime.getArgumentError(), e);
     }
 
+    @SuppressWarnings("deprecation") // preserves nativeException flag across JRuby 9.2-10.1
     public static RaiseException newErrorWithoutTrace(Ruby runtime, RubyClass errorClass, String message) {
         final IRubyObject backtrace = runtime.newEmptyArray();
         return new RaiseException(runtime, errorClass, message, backtrace, false);
     }
 
+    @SuppressWarnings("deprecation") // preserves nativeException flag across JRuby 9.2-10.1
     public static RaiseException newError(Ruby runtime, RubyClass errorClass, String message, boolean nativeException) {
         return new RaiseException(runtime, errorClass, message, nativeException);
     }
@@ -166,6 +170,7 @@ public abstract class RubySupport {
         return newSecurityError(runtime, e.getMessage(), e);
     }
 
+    @SuppressWarnings("deprecation") // preserves nativeException flag across JRuby 9.2-10.1
     public static RaiseException newSecurityError(Ruby runtime, String msg, Throwable e) {
         RaiseException ex = new RaiseException(runtime, runtime.getSecurityError(), msg, true);
         ex.initCause(e);
@@ -208,13 +213,14 @@ public abstract class RubySupport {
             validKeySet.add(keySym);
         }
 
-        options.visitAll(new RubyHash.Visitor() {
-            public void visit(IRubyObject key, IRubyObject value) {
-                if (!validKeySet.contains(key)) {
-                    throw context.runtime.newArgumentError("unknown keyword: " + key);
+        options.visitAll(context, new RubyHash.VisitorWithState<HashSet<RubySymbol>>() {
+            @Override
+            public void visit(ThreadContext ctx, RubyHash self, IRubyObject key, IRubyObject value, int index, HashSet<RubySymbol> validKeys) {
+                if (!validKeys.contains(key)) {
+                    throw ctx.runtime.newArgumentError("unknown keyword: " + key);
                 }
             }
-        });
+        }, validKeySet);
 
         return ret;
     }

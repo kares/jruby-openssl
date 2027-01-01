@@ -73,9 +73,9 @@ import org.jruby.RubyObject;
 import org.jruby.RubySymbol;
 import org.jruby.RubyProc;
 import org.jruby.anno.JRubyMethod;
-import org.jruby.runtime.Arity;
 import org.jruby.runtime.CallBlock;
 import org.jruby.runtime.ObjectAllocator;
+import org.jruby.runtime.Signature;
 import org.jruby.runtime.ThreadContext;
 import org.jruby.runtime.builtin.IRubyObject;
 import org.jruby.runtime.Visibility;
@@ -1070,7 +1070,7 @@ public class SSLContext extends RubyObject {
         // else :
         final ArrayList<X509AuxCertificate> result = new ArrayList<>();
         EACH_CALL_SITE.call(context, value, value,
-            CallBlock.newCallClosure(value, SSLContext, Arity.NO_ARGUMENTS, (ctx, args, block) -> {
+            CallBlock.newCallClosure(value, SSLContext, Signature.NO_ARGUMENTS, (ctx, args, block) -> {
                 result.add( assureCertificate(ctx, Certificate, args[0]).getAuxCert() );
                 return ctx.nil;
             }, context)

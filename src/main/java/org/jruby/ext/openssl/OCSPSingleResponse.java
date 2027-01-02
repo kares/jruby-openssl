@@ -257,35 +257,27 @@ public class OCSPSingleResponse extends RubyObject {
     
     // see OCSP_check_validity in ocsp_cl.c
     private boolean checkValidityImpl(Date thisUpdate, Date nextUpdate, int nsec, int maxsec) {
+        final long now = System.currentTimeMillis();
+        final long thisMs = thisUpdate.getTime();
         boolean ret = true;
-        Date currentTime = new Date();
-        Date tempTime = new Date();
-        
-        tempTime.setTime(currentTime.getTime() + (nsec * 1000L));
-        if (thisUpdate.compareTo(tempTime) > 0) {
+
+        if (thisMs > now + (nsec * 1000L)) {
             ret = false;
         }
-        
-        if (maxsec >= 0) {
-            tempTime.setTime(currentTime.getTime() - (maxsec * 1000L));
-            if (thisUpdate.compareTo(tempTime) < 0) {
-                ret = false;
-            }
+        if (maxsec >= 0 && thisMs < now - (maxsec * 1000L)) {
+            ret = false;
         }
-        
         if (nextUpdate == null) {
             return ret;
         }
-        
-        tempTime.setTime(currentTime.getTime() - (nsec * 1000L));
-        if (nextUpdate.compareTo(tempTime) < 0) {
+
+        final long nextMs = nextUpdate.getTime();
+        if (nextMs < now - (nsec * 1000L)) {
             ret = false;
         }
-        
-        if (nextUpdate.compareTo(thisUpdate) < 0) {
+        if (nextMs < thisMs) {
             ret = false;
         }
-        
         return ret;
     }
 

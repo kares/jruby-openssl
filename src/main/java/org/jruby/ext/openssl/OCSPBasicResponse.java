@@ -265,6 +265,7 @@ public class OCSPBasicResponse extends RubyObject {
     }
 
     @JRubyMethod(name = "sign", rest = true)
+    @SuppressWarnings("JavaUtilDate") // BC BasicOCSPRespBuilder API
     public IRubyObject sign(final ThreadContext context, IRubyObject[] args) {
         Ruby runtime = context.getRuntime();
 
@@ -606,6 +607,7 @@ public class OCSPBasicResponse extends RubyObject {
         return OCSPRequest.extractNonce(asn1BCBasicOCSPResp.getTbsResponseData().getResponseExtensions());
     }
 
+    @SuppressWarnings("JavaUtilDate") // BC ASN1GeneralizedTime API
     private ASN1GeneralizedTime rubyIntOrTimeToGenTime(IRubyObject intOrTime) {
         if (intOrTime.isNil()) return null;
         Date retTime;

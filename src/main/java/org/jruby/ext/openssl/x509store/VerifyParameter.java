@@ -59,6 +59,7 @@ public class VerifyParameter {
         zero();
     }
 
+    @SuppressWarnings("JavaUtilDate") // JDK X509Certificate/X509CRL Date comparisons
     public VerifyParameter(String n, long t, long i_f, long f, int p, int trs, int d, List<ASN1Primitive> pol) {
         this.name = n;
         this.checkTime = new Date(t);

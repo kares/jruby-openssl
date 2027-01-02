@@ -263,6 +263,7 @@ public class X509Cert extends RubyObject {
                 .generateCertificate(new ByteArrayInputStream(encoded, offset, length));
     }
 
+    @SuppressWarnings("JavaUtilDate") // JDK X509Certificate API
     private void initialize(final ThreadContext context, final X509Certificate cert) {
         final Ruby runtime = context.runtime;
 
@@ -373,6 +374,7 @@ public class X509Cert extends RubyObject {
         return X509Name.newName(runtime, ((X509Name) name).getX500Name());
     }
 
+    @SuppressWarnings("JavaUtilDate") // JRuby RubyTime#getJavaDate
     private static RubyTime copyTime(final Ruby runtime, final RubyTime time) {
         return time == null ? null : RubyTime.newTime(runtime, time.getJavaDate().getTime());
     }
@@ -423,6 +425,7 @@ public class X509Cert extends RubyObject {
         }
     }
 
+    @SuppressWarnings("JavaUtilDate") // BC Time API
     private byte[] buildTBSCertificate(final SubjectPublicKeyInfo publicKeyInfo)
         throws IOException, CertificateEncodingException {
 
@@ -832,6 +835,7 @@ public class X509Cert extends RubyObject {
         return this;
     }
 
+    @SuppressWarnings("JavaUtilDate") // BC X509v3CertificateBuilder API
     private X509v3CertificateBuilder newCertificateBuilder() {
         //if ( serial.equals(BigInteger.ZERO) ) { // NOTE: diversion from MRI (OpenSSL allows not setting serial)
         //    throw newCertificateError(getRuntime(), "Certificate#serial needs to be set (to > 0)");

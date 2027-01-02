@@ -1663,6 +1663,7 @@ public class StoreContext {
      *
      * @return true (1) on success - times are valid, false (0) otherwise
      */
+    @SuppressWarnings("JavaUtilDate") // JDK X509Certificate API
     boolean x509_check_cert_time(X509AuxCertificate x, final int depth) throws Exception {
         final Date pTime;
         if ((getParam().flags & V_FLAG_USE_CHECK_TIME) != 0) {
@@ -1734,6 +1735,7 @@ public class StoreContext {
      *
      * x509_vfy.c: static int check_crl_time(X509_STORE_CTX *ctx, X509_CRL *crl, int notify)
      */
+    @SuppressWarnings("JavaUtilDate") // JDK X509CRL API
     private boolean check_crl_time(X509CRL crl, final boolean notify) throws Exception {
         final Date pTime;
 
@@ -1770,6 +1772,7 @@ public class StoreContext {
     }
 
     @Deprecated // legacy check_crl_time
+    @SuppressWarnings("JavaUtilDate") // JDK X509CRL API
     private int checkCRLTime(X509CRL crl, int notify) throws Exception {
         current_crl = crl;
         final Date pTime;

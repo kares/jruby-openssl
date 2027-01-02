@@ -849,6 +849,7 @@ public class PKCS7 extends RubyObject {
         }
 
         @JRubyMethod
+        @SuppressWarnings("JavaUtilDate") // BC ASN1 time API
         public IRubyObject signed_time(final ThreadContext context) {
             ASN1Encodable asn1obj = info.getSignedAttribute(ASN1Registry.NID_pkcs9_signingTime);
             if (asn1obj == null) {

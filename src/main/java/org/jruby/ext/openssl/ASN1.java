@@ -973,6 +973,7 @@ public class ASN1 {
 
     } // ObjectId
 
+    @SuppressWarnings("JavaUtilDate") // BC ASN1 time API
     static IRubyObject decodeObject(final ThreadContext context,
         final RubyModule ASN1, final org.bouncycastle.asn1.ASN1Encodable obj)
         throws IOException, IllegalArgumentException {
@@ -2314,6 +2315,7 @@ public class ASN1 {
         }
 
         // year range OpenSSL ASN1_TIME_adj (UTCTime 1950-2049, GeneralizedTime 1900-9999)
+        @SuppressWarnings("JavaUtilDate") // BC ASN1 time API
         private static Date toDate(ThreadContext context, IRubyObject val, final int minYear, final int maxYear) {
             final Instant time;
             if (val instanceof RubyTime) {

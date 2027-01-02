@@ -211,6 +211,7 @@ public class X509CRL extends RubyObject {
     }
 
     @JRubyMethod(name = "initialize", rest = true, visibility = Visibility.PRIVATE)
+    @SuppressWarnings("JavaUtilDate") // JDK X509CRL API
     public IRubyObject initialize(final ThreadContext context, final IRubyObject[] args, final Block block) {
         final Ruby runtime = context.runtime;
 

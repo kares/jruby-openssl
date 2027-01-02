@@ -554,6 +554,7 @@ public final class Timestamp {
         }
 
         @JRubyMethod
+        @SuppressWarnings("JavaUtilDate") // BC TimeStampTokenInfo API
         public IRubyObject gen_time(ThreadContext context) {
             try {
                 final Date genTime = info.getGenTime().getDate();
@@ -687,6 +688,7 @@ public final class Timestamp {
         }
 
         @JRubyMethod
+        @SuppressWarnings("JavaUtilDate") // BC TimeStampResponseGenerator API
         public IRubyObject create_timestamp(final ThreadContext context, final IRubyObject key,
                                             final IRubyObject certificate, final IRubyObject request) {
             final Ruby runtime = context.runtime;

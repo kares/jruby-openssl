@@ -171,6 +171,7 @@ public class OCSPSingleResponse extends RubyObject {
     }
     
     @JRubyMethod(name = "next_update")
+    @SuppressWarnings("JavaUtilDate") // BC SingleResp API
     public IRubyObject next_update() {
         Ruby runtime = getRuntime();
         if (bcSingleResponse.getNextUpdate() == null) return runtime.getNil();
@@ -190,6 +191,7 @@ public class OCSPSingleResponse extends RubyObject {
     }
     
     @JRubyMethod(name = "this_update")
+    @SuppressWarnings("JavaUtilDate") // BC SingleResp API
     public IRubyObject this_update() {
         Ruby runtime = getRuntime();
         if (bcSingleResponse.getThisUpdate() == null) return runtime.getNil();
@@ -223,6 +225,7 @@ public class OCSPSingleResponse extends RubyObject {
     }
     
     @JRubyMethod(name = "revocation_time")
+    @SuppressWarnings("JavaUtilDate") // BC RevokedStatus API
     public IRubyObject revocation_time() {
         Ruby runtime = getRuntime();
         RubyFixnum revoked = (RubyFixnum) _OCSP(runtime).getConstant("V_CERTSTATUS_REVOKED");
@@ -256,6 +259,7 @@ public class OCSPSingleResponse extends RubyObject {
     }
     
     // see OCSP_check_validity in ocsp_cl.c
+    @SuppressWarnings("JavaUtilDate") // BC SingleResp API
     private boolean checkValidityImpl(Date thisUpdate, Date nextUpdate, int nsec, int maxsec) {
         final long now = System.currentTimeMillis();
         final long thisMs = thisUpdate.getTime();

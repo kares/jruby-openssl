@@ -84,6 +84,7 @@ public class X509Revoked extends RubyObject {
         return newError(runtime, _X509(runtime).getClass("RevokedError"), message);
     }
 
+    @SuppressWarnings("JavaUtilDate") // JDK X509CRLEntry API
     static X509Revoked newInstance(final ThreadContext context, final X509CRLEntry entry) {
         final Ruby runtime = context.runtime;
 
@@ -125,6 +126,7 @@ public class X509Revoked extends RubyObject {
         super(runtime,type);
     }
 
+    @SuppressWarnings("JavaUtilDate") // JRuby RubyTime#getJavaDate
     static X509Revoked copy(final Ruby runtime, final X509Revoked revoked) {
         final X509Revoked copy = new X509Revoked(runtime, _Revoked(runtime));
         copy.serial = BN.newInstance(runtime, revoked.getSerial().getValue());

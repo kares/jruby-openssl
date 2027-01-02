@@ -1551,14 +1551,6 @@ public class SSLSocket extends RubyObject {
             return channel.register(selector, ops);
         }
 
-        boolean selectionOpsReadable(final int readyOps) {
-            return (readyOps & SelectionKey.OP_READ) != 0;
-        }
-
-        boolean selectionOpsWritable(final int readyOps) {
-            return (readyOps & SelectionKey.OP_WRITE) != 0;
-        }
-
     }
 
     private static ByteBuffer ensureCapacity(final ByteBuffer buffer, final int size) {
@@ -1567,10 +1559,6 @@ public class SSLSocket extends RubyObject {
         ByteBuffer newBuffer = ByteBuffer.allocate(size);
         newBuffer.put(buffer);
         return newBuffer;
-    }
-
-    private static boolean jnrChannel(final Channel channel) {
-        return channel.getClass().getName().startsWith("jnr.");
     }
 
 }// SSLSocket

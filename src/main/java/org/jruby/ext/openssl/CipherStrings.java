@@ -493,12 +493,12 @@ public class CipherStrings {
         private final int requiredStrengthBits; // 0 matches any
 
         // OpenSSL 1.1.1
-        private long algorithm_mkey;
-        private long algorithm_auth;
-        private long algorithm_enc;
-        private long algorithm_mac;
-        private int min_tls; // "new" format using SSL.TLS_ constants
-        private int max_tls; // "new" format using SSL.TLS_ constants
+        //private long algorithm_mkey;
+        //private long algorithm_auth;
+        //private long algorithm_enc;
+        //private long algorithm_mac;
+        //private int min_tls; // "new" format using SSL.TLS_ constants
+        //private int max_tls; // "new" format using SSL.TLS_ constants
 
         // JOSSL extra
         private volatile String cipherSuite;
@@ -553,8 +553,7 @@ public class CipherStrings {
         Def(int valid, String name, String stdname, /* RFC name */
             long id, /* uint32_t id, 4 bytes, first is version */
             /*
-             * changed in 1.0.0: these four used to be portions of a single value
-             * 'algorithms'
+             * changed in 1.0.0: these four used to be portions of a single value 'algorithms'
              */
             long algorithm_mkey, /* key exchange algorithm */
             long algorithm_auth, /* server authentication */
@@ -567,12 +566,12 @@ public class CipherStrings {
             this.name = name;
             this.id = id;
 
-            this.algorithm_mkey = algorithm_mkey;
-            this.algorithm_auth = algorithm_auth;
-            this.algorithm_enc = algorithm_enc;
-            this.algorithm_mac = algorithm_mac;
-            this.min_tls = min_tls;
-            this.max_tls = max_tls;
+            //this.algorithm_mkey = algorithm_mkey;
+            //this.algorithm_auth = algorithm_auth;
+            //this.algorithm_enc = algorithm_enc;
+            //this.algorithm_mac = algorithm_mac;
+            //this.min_tls = min_tls;
+            //this.max_tls = max_tls;
 
             this.algorithms = algorithm_mkey;
             this.algStrength = 0;

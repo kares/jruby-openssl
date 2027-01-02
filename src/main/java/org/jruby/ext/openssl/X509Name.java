@@ -28,8 +28,6 @@
 package org.jruby.ext.openssl;
 
 import java.io.IOException;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -263,14 +261,6 @@ public class X509Name extends RubyObject {
             LOG.warn(runtime, "addType could not resolve type for: " +
                  value + " (" + (value == null ? "" : value.getClass().getName()) + ")");
         }
-        this.types.add(type);
-    }
-
-    private void addEntry(ASN1ObjectIdentifier oid, RubyString value, final int type) throws IOException {
-        this.name = null;
-        this.canonicalName = null;
-        this.values.add(convertNameEntryValue(oid, value, type));
-        this.oids.add(oid);
         this.types.add(type);
     }
 
@@ -900,32 +890,6 @@ public class X509Name extends RubyObject {
         this.name = null;
         this.canonicalName = null;
         return this;
-    }
-
-    private ASN1Primitive convert(ASN1ObjectIdentifier oid, String value, int type) {
-        final Class<? extends ASN1Encodable> clazz = ASN1.typeClass(type);
-        try {
-            if ( clazz != null ) {
-                Constructor<?> ctor = clazz.getConstructor(String.class);
-                if (null != ctor) {
-                    return (ASN1Primitive) ctor.newInstance(new Object[] { value });
-                }
-            }
-            return defaultConvertedValue(oid, value);
-        }
-        catch (NoSuchMethodException | InstantiationException | IllegalAccessException e) {
-            throw newNameError(getRuntime(), e);
-        }
-        catch (InvocationTargetException e) {
-            throw newNameError(getRuntime(), e.getTargetException());
-        }
-        catch (IllegalArgumentException e) {
-            throw newNameError(getRuntime(), e);
-        }
-        catch (Exception e) {
-            LOG.debugStack(getRuntime(), null, e);
-            throw newNameError(getRuntime(), e);
-        }
     }
 
     @Override

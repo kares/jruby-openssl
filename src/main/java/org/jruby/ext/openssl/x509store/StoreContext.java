@@ -759,7 +759,7 @@ public class StoreContext {
         X509AuxCertificate cert = chain.get(num - 1);
         boolean ss = cert_self_signed(cert);
         short search;
-        boolean may_trusted = false;
+        boolean may_trusted;
         boolean may_alternate = false;
         int trust = X509_TRUST_UNTRUSTED;
         int alt_untrusted = 0;

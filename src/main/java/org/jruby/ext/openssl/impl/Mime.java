@@ -105,6 +105,7 @@ public interface Mime {
                 }
             }
 
+            @SuppressWarnings("UnusedVariable") // debug stub
             void mimeDebug(String str) {
                 //                System.err.println(str);
             }

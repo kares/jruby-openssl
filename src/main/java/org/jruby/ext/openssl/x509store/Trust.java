@@ -52,30 +52,21 @@ public class Trust {
     private Checker<Trust> checkTrust;
     private String name;
     private String arg1;
+    @SuppressWarnings("UnusedVariable") // OpenSSL X509_TRUST field
     private Object arg2;
 
     private Trust() {}
 
-    Trust(int trust, int flags, Checker<Trust> checkTrust,
-        String n, String a1, Object a2) {
+    Trust(int trust, int flags, Checker<Trust> checkTrust, String n, String a1, Object a2) {
         this.trust = trust;
         this.flags = flags;
         this.checkTrust = checkTrust;
         this.name = n;
-        this.arg1 = a1; this.arg2 = a2;
+        this.arg1 = a1;
+        this.arg2 = a2;
     }
 
-    /**
-     * c: X509_TRUST_set_default
-     */
-    /*
-    public static Checker setDefault(Checker<String> trust) {
-        Checker old_trust = defaultTrust;
-        defaultTrust = trust;
-        return old_trust;
-    } */
-
-    private final static List<Trust> trustable = new ArrayList<Trust>();
+    private final static List<Trust> trustable = new ArrayList<>();
 
     private static final String OID_anyExtendedKeyUsage = ASN1Registry.nid2oid(ASN1Registry.NID_anyExtendedKeyUsage);
 

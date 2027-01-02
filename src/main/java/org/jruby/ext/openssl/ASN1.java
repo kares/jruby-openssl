@@ -29,7 +29,6 @@ package org.jruby.ext.openssl;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.PrintStream;
 import java.math.BigInteger;
 import java.text.ParseException;
@@ -1195,8 +1194,6 @@ public class ASN1 {
 
         final int position() { return pos; }
 
-        final int offset() { return mark; }
-
     }
 
     private static IRubyObject decodeImpl(final ThreadContext context, final RubyModule ASN1, final BytesInputStream in)
@@ -1633,11 +1630,6 @@ public class ASN1 {
         return new ASN1InputStream(new ByteArrayInputStream(bytes)).readObject();
     }
 
-    private static org.bouncycastle.asn1.ASN1Primitive readObject(final InputStream bytes)
-        throws IOException {
-        return new ASN1InputStream(bytes).readObject();
-    }
-
     public static class ASN1Data extends RubyObject {
         private static final long serialVersionUID = 6117598347932209839L;
 
@@ -1656,7 +1648,7 @@ public class ASN1 {
         @JRubyMethod(visibility = Visibility.PRIVATE)
         public IRubyObject initialize(final ThreadContext context,
             final IRubyObject value, final IRubyObject tag, final IRubyObject tag_class) {
-            checkTag(context.runtime, tag, tag_class);
+            checkTag(context.runtime, tag_class);
             this.callMethod(context, "tag=", tag);
             this.callMethod(context, "value=", value);
             this.callMethod(context, "tag_class=", tag_class);
@@ -1690,7 +1682,7 @@ public class ASN1 {
             return instance;
         }
 
-        private void checkTag(final Ruby runtime, final IRubyObject tag, final IRubyObject tagClass) {
+        private void checkTag(final Ruby runtime, final IRubyObject tagClass) {
             if ( ! (tagClass instanceof RubySymbol) ) {
                 throw newASN1Error(runtime, "invalid tag class");
             }

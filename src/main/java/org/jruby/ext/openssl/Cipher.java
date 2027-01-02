@@ -1206,7 +1206,7 @@ public class Cipher extends RubyObject {
 
         final ByteList str;
         try {
-            updateAuthData(runtime); // if any
+            updateAuthData(); // if any
 
             final byte[] in = data.getUnsafeBytes();
             final int offset = data.begin();
@@ -1321,7 +1321,7 @@ public class Cipher extends RubyObject {
         final ByteList str;
         try {
             if ( isAuthDataMode() ) {
-                str = doFinalWithAuth(runtime);
+                str = doFinalWithAuth();
             }
             else if ( updateBuffer != null ) {
                 str = doFinalWithBuffer();
@@ -1356,8 +1356,8 @@ public class Cipher extends RubyObject {
         return RubyString.newString(runtime, str);
     }
 
-    private ByteList doFinalWithAuth(final Ruby runtime) throws GeneralSecurityException {
-        updateAuthData(runtime); // if any
+    private ByteList doFinalWithAuth() throws GeneralSecurityException {
+        updateAuthData(); // if any
 
         final ByteList str;
         // if GCM/CCM is being used, the authentication tag is appended
@@ -1542,7 +1542,7 @@ public class Cipher extends RubyObject {
         return auth_data;
     }
 
-    private boolean updateAuthData(final Ruby runtime) {
+    private boolean updateAuthData() {
         if ( auth_data == null ) return false; // only to be set if auth-mode
         //try {
             final byte[] data = auth_data.getUnsafeBytes();

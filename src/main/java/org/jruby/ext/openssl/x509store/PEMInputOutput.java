@@ -511,7 +511,7 @@ public class PEMInputOutput {
         while ( ( line = reader.readLine() ) != null ) {
             if ( line.indexOf(BEG_STRING_PKCS7) != -1 ) {
                 try {
-                    return readPKCS7(reader,f, BEF_E + PEM_STRING_PKCS7);
+                    return readPKCS7(reader, BEF_E + PEM_STRING_PKCS7);
                 }
                 catch (Exception e) {
                     throw new IOException("problem creating PKCS7: " + e, e);
@@ -1061,16 +1061,6 @@ public class PEMInputOutput {
         out.flush();
     }
 
-    private static String getPrivateKeyTypeFromObjectId(ASN1ObjectIdentifier oid) {
-        if ( ASN1Registry.oid2nid(oid) == ASN1Registry.NID_rsaEncryption ) {
-            return "RSA";
-        } else if ( ASN1Registry.oid2nid(oid) == ASN1Registry.NID_X9_62_id_ecPublicKey ) {
-            return "EC";
-        } else {
-            return "DSA";
-        }
-    }
-
     private static RSAPublicKey readRSAPublicKey(BufferedReader in, String endMarker) throws IOException {
         try {
             ASN1Primitive asnObject = new ASN1InputStream(readBase64Bytes(in, endMarker)).readObject();
@@ -1117,7 +1107,7 @@ public class PEMInputOutput {
         }
     }
 
-    private static PublicKey readPublicKey(byte[] input, String alg, String endMarker) throws IOException {
+    private static PublicKey readPublicKey(byte[] input, String alg) throws IOException {
         KeySpec keySpec = new X509EncodedKeySpec(input);
         try {
             return SecurityHelper.getKeyFactory(alg).generatePublic(keySpec);
@@ -1131,14 +1121,14 @@ public class PEMInputOutput {
     }
 
     private static PublicKey readPublicKey(BufferedReader in, String alg, String endMarker) throws IOException {
-        return readPublicKey(readBase64Bytes(in, endMarker), alg, endMarker);
+        return readPublicKey(readBase64Bytes(in, endMarker), alg);
     }
 
     private static PublicKey readPublicKey(BufferedReader in, String endMarker) throws IOException {
         byte[] input = readBase64Bytes(in, endMarker);
         String[] algs = { "RSA", "DSA", "EC" };
         for (int i = 0; i < algs.length; i++) {
-            PublicKey key = readPublicKey(input, algs[i], endMarker);
+            PublicKey key = readPublicKey(input, algs[i]);
             if (key != null) {
                 return key;
             }
@@ -1375,7 +1365,7 @@ public class PEMInputOutput {
      * @return the X509Certificate
      * @throws IOException if an I/O error occured
      */
-    private static CMSSignedData readPKCS7(BufferedReader in, char[] p, String endMarker) throws IOException {
+    private static CMSSignedData readPKCS7(BufferedReader in, String endMarker) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 
         String line; StringBuilder buffer = new StringBuilder();

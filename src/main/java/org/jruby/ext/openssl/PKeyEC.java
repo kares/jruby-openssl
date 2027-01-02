@@ -757,7 +757,7 @@ public final class PKeyEC extends PKey {
         return getRuntime().newString("id-ecPublicKey");
     }
 
-    private Group getGroup(boolean required) {
+    private Group getGroup() {
         if (group == null) {
             return group = new Group(getRuntime(), this);
         }
@@ -775,7 +775,7 @@ public final class PKeyEC extends PKey {
         if (getCurveName() == null) {
             return context.nil; // PKey::EC.new with no args / no curve configured
         }
-        group = getGroup(false);
+        group = getGroup();
         return group == null ? context.nil : group;
     }
 
@@ -792,7 +792,7 @@ public final class PKeyEC extends PKey {
     public IRubyObject public_key(final ThreadContext context) {
         if ( publicKey == null ) return context.nil;
 
-        return new Point(context.runtime, publicKey, getGroup(true));
+        return new Point(context.runtime, publicKey, getGroup());
     }
 
     @JRubyMethod(name = "public_key=")

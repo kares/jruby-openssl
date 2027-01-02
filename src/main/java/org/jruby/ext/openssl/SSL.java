@@ -103,6 +103,7 @@ public class SSL {
     private static final String JSSE_TLS_ephemeralDHKeySize = "jdk.tls.ephemeralDHKeySize" ;
     private static final String JSSE_TLS_ephemeralDHKeySize_default = "matched" ;
     private static final String JSSE_TLS_disabledAlgorithms = "jdk.tls.disabledAlgorithms" ;
+    @SuppressWarnings("UnusedVariable") // paired default for JSSE_TLS_disabledAlgorithms
     private static final String JSSE_TLS_disabledAlgorithms_default = "SSLv3, DHE" ;
 
     static { configureJSSE(); }
